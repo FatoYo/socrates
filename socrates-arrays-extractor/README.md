@@ -121,10 +121,11 @@ Every output line has a date, time and level:
 [2026-11-11 08:48:19] INFO    Starting extraction for 23 ticker(s), arrays: D
 [2026-11-11 08:48:21] DEBUG   Logging in to Socrates Platform...
 [2026-11-11 08:48:31] DEBUG   Login successful
-[2026-11-11 08:48:31] DEBUG   Processing TQQQ - D array...
+[2026-11-11 08:48:34] DEBUG   Processing TQQQ - D array...
 [2026-11-11 08:48:39] DEBUG   Saved: 20261111 D TQQQ.png
-[2026-11-11 08:48:50] ERROR   Failed: UCO - D array: the page did not respond in time (the Socrates Platform may be slow or unavailable)
-[2026-11-11 08:50:55] ERROR   Extraction finished with errors: 22 of 23 file(s) created, failed: UCO D
+[2026-11-11 08:50:20] WARNING Outdated: SLV D, no new analysis since 2026-11-10 04:38 UTC; kept 20261110 D SLV.png
+[2026-11-11 08:50:31] ERROR   Failed: UCO - D array: the array request failed (HTTP 500)
+[2026-11-11 08:51:40] ERROR   Extraction finished with errors: 21 of 23 file(s) created, failed: UCO D, outdated: SLV D
 ```
 
 With `--reversals`, each array is followed by `Processing TQQQ - D reversals...` and `Reversals saved: TQQQ D, …` (or `Failed: TQQQ - D reversals: …`), and the last line also counts the reversal tables, e.g. `Extraction complete! 23 file(s) created, 23 reversal table(s) saved`.
@@ -153,13 +154,19 @@ By default (`--log-level info`) the `INFO`, `WARNING` and `ERROR` lines are show
 
 ## Outdated Arrays
 
-Sometimes the Socrates Platform hasn't updated yet and still shows the previous period's array. Such an array is logged as outdated, the run continues, and the script exits with status `2`. The Socrates web app then downloads those arrays again with its retry settings.
+Sometimes the Socrates Platform hasn't updated yet and still shows the previous period's array. Such an array is logged as outdated, its reversals are skipped, the run continues, and the script exits with status `2`. The Socrates web app then downloads them again with its retry settings.
+
+The Outdated line shows when the analysis on the site was created, read from its analysis ID.
+
+## Requests to the site
+
+The script opens one ticker page in the browser and draws every ticker's arrays and reads its reversals on it. For the other tickers it only fetches the page's HTML, for the market and analysis IDs, instead of loading the full page with its scripts and images, so a run sends far fewer requests. The site answers more than about one ticker page every 5 seconds with HTTP 429, so the script keeps to that pace, waits and tries again if it still gets a 429, and does the arrays and reversals in the meantime.
 
 The saved images show the array's year on the right of the title bar.
 
 ## Reversals
 
-With `--reversals`, the script also reads the reversals table (the one the R key shows on the site) for each chosen timeframe and saves it in `reversals.sqlite` next to `config.json`, which is created on the first run. The database has one table per ticker and one row per reversal, with its timeframe, direction, price, the numbers shown next to it (position and order), the Major, Double and Extended flags, and whether it is active or elected (and in which day, week or month). New reversals are added, and a reversal that gets elected is updated, so elected reversals are kept after they leave the site's list.
+With `--reversals`, the script also reads the reversals table (the one the R key shows on the site) for each chosen timeframe and saves it in `reversals.sqlite` next to `config.json`, which is created on the first run. The database has one table per ticker and one row per reversal, with its timeframe, direction, price, the numbers shown next to it (position and order), the Major, Double and Extended flags, and whether it is active or elected (and in which day, week or month). New reversals are added, and a reversal that gets elected is updated, so elected reversals are kept after they leave the site's list. Each row also records the analysis it was first seen in (`source`) and the one it was first seen elected in (`elected_source`); rows saved before these columns existed leave them empty.
 
 ## Requirements
 
