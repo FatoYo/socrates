@@ -14,7 +14,6 @@ import urllib.error
 import urllib.request
 from collections import deque
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
@@ -25,13 +24,9 @@ SETTLE = timedelta(minutes=15)  # after the close, wait this long before the day
 CALLS_PER_MINUTE = 8          # the free Basic plan's limit
 NEW_YORK = ZoneInfo("America/New_York")
 SESSION_OPEN, SESSION_CLOSE = (9, 30), (16, 0)
-# Socrates names that Twelve Data writes differently. "chartSymbols" in settings.json can add or
-# override entries, e.g. {"BTC": "BTC/USD"}.
-DEFAULT_SYMBOLS = {"BTC": "BTC/USD"}
-# Every Socrates Platform market and its Twelve Data symbol on the free plan (null: not available)
-MARKETS_FILE = Path(__file__).resolve().parent / "chart-markets.json"
+# The Twelve Data symbol of each Socrates market comes from market_symbols in socrates.sqlite.
+# "chartSymbols" in settings.json can override it per ticker, e.g. {"BTC": "BTC/USD"}.
 NOT_COVERED = "Twelve Data has no daily prices for this market on the free plan, so there is no chart."
-_markets = None
 
 
 class ChartError(Exception):
@@ -47,32 +42,18 @@ class NotCovered(ChartError):
     """The market has no chart data; no request is made."""
 
 
-def markets():
-    global _markets
-    if _markets is None:
-        try:
-            _markets = json.loads(MARKETS_FILE.read_text(encoding="utf-8"))["markets"]
-        except (OSError, ValueError, KeyError):
-            _markets = {}
-    return _markets
-
-
-def provider_symbol(ticker, overrides=None):
-    """The Twelve Data symbol for a Socrates ticker, or None when the market isn't covered. A ticker
-    missing from the market list is tried as it is."""
+def provider_symbol(ticker, catalogue_symbol, overrides=None):
+    """The Twelve Data symbol for a ticker, or None when its market isn't covered.
+    `catalogue_symbol` is the market's entry in market_symbols: a symbol, "" when checked and not
+    available, or None when the market was never checked (then the ticker is tried as it is).
+    A "chartSymbols" override for the ticker wins over both."""
     if isinstance(overrides, dict):
         own = {str(k).upper(): str(v) for k, v in overrides.items() if v}
-        if ticker in own:
-            return own[ticker]
-    if ticker in DEFAULT_SYMBOLS:
-        return DEFAULT_SYMBOLS[ticker]
-    known = markets()
-    return known[ticker] if ticker in known else ticker
-
-
-def uncovered(tickers, overrides=None):
-    """The tickers whose markets have no chart data."""
-    return sorted(t for t in tickers if provider_symbol(t, overrides) is None)
+        if ticker.upper() in own:
+            return own[ticker.upper()]
+    if catalogue_symbol is None:
+        return ticker
+    return catalogue_symbol or None
 
 
 def is_crypto(symbol):
@@ -173,9 +154,9 @@ class Candles:
         fetched = datetime.fromisoformat(row[0]) if row and row[1] >= CANDLES else None
         return [{"time": d, "open": o, "high": h, "low": l, "close": c} for d, o, h, l, c in reversed(rows)], fetched
 
-    def get(self, ticker, api_key, overrides=None):
-        """The ticker's last CANDLES daily candles, from the cache when it is current."""
-        symbol = provider_symbol(ticker, overrides)
+    def get(self, ticker, symbol, api_key):
+        """The last CANDLES daily candles of `symbol` (the ticker's Twelve Data symbol, see
+        provider_symbol), from the cache when it is current."""
         if symbol is None:
             raise NotCovered(NOT_COVERED)
         with self.lock:
@@ -254,37 +235,20 @@ def fetch_twelve_data(symbol, api_key, count):
 # --------------------------------------------------------------------------- reversals
 
 RAYS_PER_GROUP = 5  # most per group (active bullish, active bearish, elected); the page shows the top N of each
-
-
-def read_reversals(db_path, ticker):
-    """The ticker's weekly and monthly reversals from the arrays extractor's reversals.sqlite
-    (read-only). Missing file or table: no reversals."""
-    try:
-        db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    except sqlite3.Error:
-        return []
-    try:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (ticker,)).fetchone():
-            return []
-        cols = {r[1] for r in db.execute(f'PRAGMA table_info("{ticker}")')}
-        double = '"double"' if "double" in cols else "0"
-        rows = db.execute(f'SELECT timeframe, direction, price, major, {double}, status, elected_period, first_seen, id '
-                          f'FROM "{ticker}" WHERE timeframe IN (\'W\', \'M\')').fetchall()
-    except sqlite3.Error:
-        return []
-    finally:
-        db.close()
-    return [{"timeframe": t, "direction": d, "price": p, "major": bool(m), "double": bool(dbl), "status": s,
-             "electedPeriod": e, "firstSeen": f, "id": i} for t, d, p, m, dbl, s, e, f, i in rows]
+# The reversals themselves are read from socrates.sqlite (data.read_reversals).
 
 
 def period_end(timeframe, start):
-    """Last day of the week (its Friday) or month that starts on `start` ("YYYY-MM-DD")."""
+    """Last day of the week (its Friday), month, quarter or year that starts on `start` ("YYYY-MM-DD")."""
     day = datetime.strptime(start, "%Y-%m-%d").date()
     if timeframe == "W":
         return (day + timedelta(days=4)).isoformat()
-    following = day.replace(day=28) + timedelta(days=4)
-    return (following - timedelta(days=following.day)).isoformat()
+    if timeframe == "Y":
+        return day.replace(month=12, day=31).isoformat()
+    months = 3 if timeframe == "Q" else 1
+    month = day.month + months - 1
+    last = day.replace(year=day.year + month // 12, month=month % 12 + 1, day=1) - timedelta(days=1)
+    return last.isoformat()
 
 
 def select_reversals(reversals, last_close):
@@ -311,7 +275,7 @@ def select_reversals(reversals, last_close):
         return out
 
     chosen = []
-    for tf in ("W", "M"):
+    for tf in ("W", "M", "Q", "Y"):
         mine = [r for r in reversals if r["timeframe"] == tf]
         for direction in ("bullish", "bearish"):
             active = [r for r in mine if r["status"] == "active" and r["direction"] == direction]

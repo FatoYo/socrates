@@ -34,11 +34,11 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.chrome.options import Options
 from selenium.webdriver.chrome.service import Service
-from PIL import Image
 
 # The shared Socrates database component (schema, migrations, market catalogue)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "socrates-db"))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "socrates-common"))
 import socratesdb
+import arrayrender
 
 PAGE_LOAD_TIMEOUT = 60  # seconds; stops a page that never finishes loading from hanging the login
 HTTP_TIMEOUT = 60       # seconds for each HTTP request
@@ -47,7 +47,7 @@ PAGE_GAP = 5            # seconds from one ticker page request to the next; fast
 RATE_LIMIT_WAIT = 10    # seconds to wait after an HTTP 429 before trying again
 RATE_LIMIT_RETRIES = 3
 
-FRAME_NAMES = {'D': 'Daily', 'W': 'Weekly', 'M': 'Monthly', 'Q': 'Quarterly', 'Y': 'Yearly'}
+FRAME_NAMES = arrayrender.FRAME_NAMES
 TIMELEVELS = {'D': 1, 'W': 2, 'M': 3, 'Q': 4, 'Y': 5}
 # Reversals come from two requests. The R-key table (active and elected, with order numbers) exists
 # for D, W and M; for Q and Y only the chart's reversal lines exist, which list the active ones.
@@ -56,24 +56,7 @@ DATED_FRAMES = ('D', 'W', 'M')  # frames whose array date says whether the site 
 OBJECT_ID_RE = re.compile(r'[0-9a-f]{24}')
 
 # The nine array indicators, in the row order the data returns them (0..8)
-INDICATORS = ['aggregate', 'l_wave', 'empirical', 'long_term', 'trading_cycle',
-              'direction_change', 'panic_cycle', 'internal_volatility', 'overnight_volatility']
-
-# Per indicator: the site's CSS class, the label shown, the help id, and whether the label carries
-# the (cosmetic) tooltipstered class. Used only to redraw the popup for --screenshots.
-ARRAY_ROWS = [
-    ('aggregate', 'Aggregate', 'composite', 'helpComposite', True),
-    ('l_wave', 'L-Wave', 'compositeII', 'helpCompositeII', False),
-    ('empirical', 'Empirical', 'empirical', 'helpEmpirical', True),
-    ('long_term', 'Long Term', 'longterm', 'helpLongterm', False),
-    ('trading_cycle', 'Trading Cycle', 'tradingCycle', 'helpTradingCycle', True),
-    ('direction_change', 'Direction Change', 'directionChange', 'helpDirection', True),
-    ('panic_cycle', 'Panic Cycle', 'panicCycle', 'helpPanic', True),
-    ('internal_volatility', 'Internal Volatility', 'volatility', 'helpVolatility', True),
-    ('overnight_volatility', 'Overnight Volatility', 'ovnVolatility', 'helpOvnVolatility', True),
-]
-# The Trading Cycle row has no above/below; its colour decides the CSS class.
-TC_CLASS = {'#25AE60': 'up', '#E94D41': 'negative', '#F1C50E': 'neutral'}
+INDICATORS = arrayrender.INDICATORS
 
 log = logging.getLogger('socrates-arrays')
 
@@ -377,7 +360,21 @@ def fetch_array(session, site, market_id, analysis_id, token):
         raise ExtractionError("the array data was not valid JSON (the page layout may have changed)") from None
 
 def array_filename(day, code, ticker):
-    return f"{day:%Y%m%d} {code} {ticker}.png"
+    return arrayrender.array_filename(day, code, ticker)
+
+
+def market_page_url(session, site, market_id):
+    """The page of a market's current analysis, found from its market ID the way the site's own
+    market search opens a market (one small request, not limited like page requests)."""
+    response = post(session, f"{site}/Access/GetPurchaseFromSearch", {'marketId': market_id})
+    try:
+        analysis_id = response.json().get('analysisId')
+    except ValueError:
+        analysis_id = None
+    if not analysis_id or not OBJECT_ID_RE.fullmatch(analysis_id):
+        raise ExtractionError("the Socrates Platform did not return the market's current analysis "
+                              "(check the market ID in config.json)")
+    return f"{site}/MarketLanding/Analysis/?analysisId={analysis_id}#/section=dashboard"
 
 # ---- Reversals --------------------------------------------------------------------------------
 
@@ -593,99 +590,33 @@ def ensure_market(db, market_id, ticker, name, now):
 
 # ---- Screenshots (optional) -------------------------------------------------------------------
 
-# Writes the array's year at the right end of the title bar, in the style of the date labels
-YEAR_SCRIPT = """
-const title = document.querySelectorAll('#move-popup-01 .title-bl')[1];
-if (!title) return false;
-title.style.display = 'flex';
-title.style.justifyContent = 'space-between';
-title.style.alignItems = 'center';
-const year = document.createElement('span');
-year.textContent = arguments[0];
-year.style.cssText = 'color:#fff;font-size:11px;font-family:ProximaNova-Regular';
-title.appendChild(year);
-return true;
-"""
-
-# Shows a prebuilt array popup on the open page, styled exactly as the site styles its own popup
+# Shows a prebuilt (already styled) array popup on the open Socrates page, whose stylesheet styles it
 RENDER_SCRIPT = """
-const [html, title] = arguments;
 const existing = document.querySelector('#move-popup-01');
 if (existing) existing.remove();
-document.body.insertAdjacentHTML('beforeend', html);
-const popup = document.querySelector('#move-popup-01');
-if (popup) {
-    popup.style.cssText = 'position:absolute;top:100px;left:100px;width:100%;max-width:1000px;height:auto;z-index:999999;display:block;visibility:visible;overflow:visible;opacity:1';
-    const blockDiv = popup.querySelector('.block.block-3c');
-    if (blockDiv) {
-        blockDiv.style.cssText = 'background-color:rgb(43,51,66);border:2px solid #666;border-radius:5px;padding:20px;width:auto;height:auto;overflow:visible';
-        document.body.classList.add('premium-mt-page');
-        popup.querySelectorAll('.title-bl')[1].textContent = title;
-        popup.querySelectorAll('.dateRowLabel').forEach(el => el.style.cssText = 'color:#fff;font-size:11px;text-align:center;font-family:ProximaNova-Regular');
-        popup.querySelectorAll('td.datalabel').forEach(el => el.style.cssText = 'color:#fff;font-size:12px;font-family:ProximaNova-Regular');
-        const table = blockDiv.querySelector('table');
-        if (table) table.style.cssText = 'color:#fff;font-size:12px';
-    }
-}
-return !!popup;
+document.body.classList.add(arguments[1]);
+document.body.insertAdjacentHTML('beforeend', arguments[0]);
+return !!document.querySelector('#move-popup-01');
 """
-
-def build_popup_html(timeframe, columns):
-    """The array popup HTML, rebuilt from the data with the same structure the site's popup uses"""
-    out = ['<div id="move-popup-01"><div class="bl-chart bl-chart-01"><div class="block block-3c">',
-           '<div class="title-bl"></div>', f'<div class="title-bl">{FRAME_NAMES[timeframe]} Timing Arrays</div>',
-           '<table class="table table-rev table-dataArray"><tbody>']
-    for row, (indicator, label, css, help_id, tip) in enumerate(ARRAY_ROWS):
-        position = ' first-child' if row == 0 else ' last-child' if row == len(ARRAY_ROWS) - 1 else ''
-        tip_class = ' class="tooltipstered"' if tip else ''
-        out.append(f'<tr><td class="td datalabel{position}"><div class="arrayLabel">'
-                   f'<label id="{help_id}"{tip_class}>{label}</label></div></td>')
-        for c in columns:
-            cell = c['cells'][indicator]
-            if css == 'tradingCycle':
-                state = TC_CLASS.get(cell['color'] or '', '')
-            else:
-                state = 'greater' if cell['above'] else 'lesser'
-            out.append(f'<td class="td dataArrayCell data"><div style="height:{cell["value"] * 100}%;" '
-                       f'class="dataArrayItem {css} {state}"></div></td>')
-        out.append('</tr>')
-    out.append('<tr class="tr date-row"><td class="td text-left"></td>')
-    out += [f'<td class="td dateRow"><div class="dateRowLabel">{c["label"]}</div></td>' for c in columns]
-    out.append('</tr></tbody></table></div></div></div>')
-    return '\n'.join(out)
-
-def crop_image(image_path, driver):
-    """Crop the screenshot to the popup, handling Retina (device pixel ratio) displays"""
-    img = Image.open(image_path)
-    pixel_ratio = driver.execute_script("return window.devicePixelRatio")
-    base_left, base_top = 119, 119
-    base_width, base_height = 960, 566
-    left, top = int(base_left * pixel_ratio), int(base_top * pixel_ratio)
-    width, height = int(base_width * pixel_ratio), int(base_height * pixel_ratio)
-    cropped = img.crop((left, top, left + width, top + height))
-    if pixel_ratio != 1.0:
-        cropped = cropped.resize((base_width, base_height), Image.LANCZOS)
-    cropped.save(image_path)
 
 def save_screenshot(driver, ticker, timeframe, columns, array_day, path):
     """Draw the array popup from its data on the open page and save the cropped screenshot"""
-    if not driver.execute_script(RENDER_SCRIPT, build_popup_html(timeframe, columns),
-                                 f"{ticker} {FRAME_NAMES[timeframe]} Timing Arrays"):
+    html = arrayrender.build_popup_html(timeframe, columns, f"{ticker} {FRAME_NAMES[timeframe]} Timing Arrays",
+                                        str(array_day.year))
+    if not driver.execute_script(RENDER_SCRIPT, html, arrayrender.BODY_CLASS):
         raise ExtractionError("could not draw the array popup")
-    if not driver.execute_script(YEAR_SCRIPT, str(array_day.year)):
-        log.debug("Title bar not found, the array is saved without the year")
     time.sleep(0.5)
     if not driver.save_screenshot(str(path)):
         raise ExtractionError(f"could not save the screenshot to {path}")
-    crop_image(path, driver)
+    arrayrender.crop_screenshot(path, driver.execute_script("return window.devicePixelRatio"))
 
-def open_host_page(driver, pacer, tickers):
+def open_host_page(driver, pacer, session, site, tickers):
     """Open one ticker page in the browser; the array popups are drawn on it for --screenshots.
     Returns the market whose page is open, or raises if none of the first three open."""
     for ticker in list(tickers)[:3]:
         try:
             pacer.wait()
-            driver.get(tickers[ticker]['url'])
+            driver.get(market_page_url(session, site, tickers[ticker]['marketId']))
             WebDriverWait(driver, 10).until(
                 EC.presence_of_element_located((By.XPATH, "//*[contains(text(), 'Daily Price Chart')]")))
             time.sleep(1)
@@ -708,11 +639,13 @@ def extract(args):
     site = config['credentials']['url'].rstrip('/')
 
     if args.ticker:
-        ticker_list = [t.strip().upper() for t in args.ticker.split(',') if t.strip()]
-        unknown = [t for t in ticker_list if t not in config['tickers']]
+        # Tickers are matched without regard to case; a ticker may contain spaces
+        by_key = {t.upper(): t for t in config['tickers']}
+        ticker_list = [t.strip() for t in args.ticker.split(',') if t.strip()]
+        unknown = [t for t in ticker_list if t.upper() not in by_key]
         if unknown:
             log.warning(f"Ignoring ticker(s) not in config.json: {', '.join(unknown)}")
-        tickers = {t: config['tickers'][t] for t in ticker_list if t in config['tickers']}
+        tickers = {by_key[t.upper()]: config['tickers'][by_key[t.upper()]] for t in ticker_list if t.upper() in by_key}
         if not tickers:
             raise ExtractionError("No valid tickers specified")
     else:
@@ -732,6 +665,7 @@ def extract(args):
     driver = None
     session = None
     host_ticker = None
+    stopped = False
     try:
         try:
             driver = setup_driver()
@@ -740,24 +674,27 @@ def extract(args):
         login(driver, config)
         session = session_from_driver(driver)
         if args.screenshots:
-            host_ticker = open_host_page(driver, pacer, tickers)
+            host_ticker = open_host_page(driver, pacer, session, site, tickers)
         else:
             quit_driver(driver)
             driver = None
 
         for ticker, ticker_config in tickers.items():
             try:
-                page = parse_page(get_page(session, ticker_config['url'], pacer))
+                market_id = ticker_config.get('marketId')
+                if not market_id or not OBJECT_ID_RE.fullmatch(market_id):
+                    raise ExtractionError("config.json has no valid marketId for it")
+                page = parse_page(get_page(session, market_page_url(session, site, market_id), pacer))
             except Exception as e:
                 for code in frames:
                     (rev_failed if args.reversals_only else failed).append(f"{ticker} {code}")
                 log.error(f"Failed: {ticker} page: {describe_error(e)}")
                 continue
-            market_id, ids, token = page['market_id'], page['ids'], page['token']
-            if not market_id or not token:
+            ids, token = page['ids'], page['token']
+            if page['market_id'] != market_id or not token:
                 for code in frames:
                     (rev_failed if args.reversals_only else failed).append(f"{ticker} {code}")
-                log.error(f"Failed: {ticker} page: the market or the request token was not found")
+                log.error(f"Failed: {ticker} page: the page was not the market {market_id}, or had no request token")
                 continue
             ensure_market(db, market_id, ticker, page['name'], now)
 
@@ -805,7 +742,8 @@ def extract(args):
                         # Its reversals may still exist, so the timeframe goes on to them.
                         if (code in ('Q', 'Y') and isinstance(e, requests.HTTPError)
                                 and e.response is not None and e.response.status_code == 500):
-                            log.info(f"{ticker} {code}: no {FRAME_NAMES[code].lower()} array for this market")
+                            log.info(f"No array: {ticker} {code}, the Socrates Platform has no "
+                                     f"{FRAME_NAMES[code].lower()} array for this market")
                         else:
                             failed.append(f"{ticker} {code}")
                             log.error(f"Failed: {ticker} - {code} array: {describe_error(e)}")
@@ -836,18 +774,21 @@ def extract(args):
                         log.error(f"Failed: {ticker} - {code} reversals: {describe_error(e)}")
     except (ExtractionError, BrowserGone) as e:
         log.error(str(e))
+        stopped = True
     finally:
         if driver:
             quit_driver(driver)
         db.close()
 
     level, message, status = run_summary(args, arrays_stored, reversals_stored, failed, outdated,
-                                         rev_failed, rev_outdated)
+                                         rev_failed, rev_outdated, stopped)
     log.log(level, message)
     return status
 
 def save_array_image(driver, ticker, ticker_config, code, columns, array_day, is_outdated, analysis_id):
     """Draw and save the array PNG for --screenshots, keeping an outdated one that already exists"""
+    if not ticker_config.get('archivePath'):
+        raise ExtractionError("config.json has no archivePath for it (needed for --screenshots)")
     archive_dir = Path(ticker_config['archivePath'])
     if not archive_dir.is_dir():
         raise ExtractionError(f"archive folder does not exist: {archive_dir}")
@@ -861,8 +802,9 @@ def save_array_image(driver, ticker, ticker_config, code, columns, array_day, is
     else:
         log.debug(f"Saved: {path.name}")
 
-def run_summary(args, arrays_stored, reversals_stored, failed, outdated, rev_failed, rev_outdated):
-    """The run's last log line and exit status, shown by the Socrates app as the result"""
+def run_summary(args, arrays_stored, reversals_stored, failed, outdated, rev_failed, rev_outdated, stopped=False):
+    """The run's last log line and exit status, shown by the Socrates app as the result. `stopped`:
+    the run ended early (login, browser or page error), so not everything was attempted."""
     parts = []
     if not args.reversals_only:
         parts.append(f"{arrays_stored} array(s) stored")
@@ -876,8 +818,10 @@ def run_summary(args, arrays_stored, reversals_stored, failed, outdated, rev_fai
     stale = list(dict.fromkeys([*(outdated if not args.reversals_only else []), *rev_outdated]))
     if stale:
         problems.append(f"outdated: {', '.join(stale)}")
+    if stopped:
+        problems.append("stopped before the end")
     text = ', '.join(parts + problems)
-    if failed or rev_failed:
+    if failed or rev_failed or stopped:
         return logging.ERROR, f"Extraction finished with errors: {text}", 1
     if stale:
         return logging.WARNING, f"Extraction finished with outdated data: {text}", OUTDATED_EXIT
@@ -885,7 +829,8 @@ def run_summary(args, arrays_stored, reversals_stored, failed, outdated, rev_fai
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Extract Socrates Platform timing arrays and reversals into the Socrates database',
+        description='Extract Socrates Platform timing arrays and reversals into the Socrates database '
+                    '(both by default; --arrays-only or --reversals-only for one of them)',
         epilog='Timeframes: -d, -w, -m, -q and -y can be combined (e.g. -dwm); without any, daily is '
                'used. Quarterly and yearly reversals are the active ones only (the site lists no elected ones for them). '
                'Exit status: 0 when everything was stored and current, 1 when anything failed, '
@@ -896,10 +841,12 @@ def main():
     parser.add_argument('-m', '--monthly', action='store_true', help='Monthly timeframe')
     parser.add_argument('-q', '--quarterly', action='store_true', help='Quarterly timeframe')
     parser.add_argument('-y', '--yearly', action='store_true', help='Yearly timeframe')
-    parser.add_argument('--reversals', action='store_true',
-                        help='Also store the reversals of the chosen timeframes')
-    parser.add_argument('--reversals-only', action='store_true',
-                        help='Store only the reversals, without the arrays')
+    # Arrays and reversals are both stored by default; these choose one of them
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument('--arrays-only', action='store_true',
+                      help='Store only the arrays, without the reversals')
+    only.add_argument('--reversals-only', action='store_true',
+                      help='Store only the reversals, without the arrays')
     parser.add_argument('--screenshots', action='store_true',
                         help='Also save each array as a PNG in the ticker\'s archive folder (keeps the browser open)')
     parser.add_argument('--ticker', type=str, help='Comma-separated list of tickers (e.g., TQQQ,UCO)')
@@ -910,7 +857,7 @@ def main():
 
     args = parser.parse_args()
     setup_logging(args.log_level)
-    args.reversals = args.reversals or args.reversals_only
+    args.reversals = not args.arrays_only  # whether the reversals are stored
 
     if not (args.daily or args.weekly or args.monthly or args.quarterly or args.yearly):
         args.daily = True

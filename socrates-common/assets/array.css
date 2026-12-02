@@ -1,0 +1,88 @@
+/* Styles of the Socrates Platform's timing-array popup, as the site's page applies them
+   (taken from the site with a popup showing every bar class; textures re-encoded small).
+   arrayrender.page_html maps the site's ProximaNova fonts to the free Figtree. */
+html, body, div, span, h1, h2, h3, h4, h5, h6, p, a, blockquote, img, strong, em, ol, ul, li, form, button, input, select, textarea, article, aside, figure, figcaption, footer, header, nav, section { margin: 0px; padding: 0px; border: 0px; vertical-align: baseline; }
+* { box-sizing: border-box; }
+html, body { background: rgb(255, 255, 255); position: relative; }
+body { min-height: 100vh; }
+.table { display: table; height: 100%; width: 100%; }
+.tr { display: table-row; }
+.td { display: table-cell; vertical-align: middle; position: relative; }
+.premium-mt-page .bl-chart { background: rgb(39, 45, 56); padding: 20px; text-align: center; font-size: 0px; }
+.premium-mt-page .bl-chart .block { background: rgb(43, 51, 66); padding: 20px 15px 15px; display: inline-block; vertical-align: top; margin-bottom: 20px; text-align: left; position: relative; }
+.premium-mt-page .bl-chart .block:last-child { margin-bottom: 0px; }
+.premium-mt-page .bl-chart .title-bl { font: 29px / 1 ProximaNova-Regular; color: rgb(255, 255, 255); padding: 0px 25px 10px 0px; border-bottom: 1px solid rgb(72, 89, 117); margin-bottom: 5px; }
+.premium-mt-page .bl-chart .table { background: rgb(72, 89, 117); padding: 5px; margin-bottom: 20px; }
+.premium-mt-page .bl-chart .table:last-child { margin-bottom: 0px; }
+.premium-mt-page .bl-chart .table .td { padding: 10px 2px; text-align: center; font: 16px / 1 ProximaNova-Light; color: rgb(255, 255, 255); background: rgb(39, 45, 56); border-left: 5px solid rgb(72, 89, 117); border-top: 5px solid rgb(72, 89, 117); }
+.premium-mt-page .bl-chart .table .td:first-child { border-left: 0px; }
+.premium-mt-page .bl-chart.bl-chart-01 .block-3c { width: 100%; }
+table.table-dataArray { width: 100%; border-spacing: 0px; border-collapse: inherit; border-radius: 0px; margin-bottom: 0px !important; }
+table.table-dataArray td.dataArrayCell { height: 40px; vertical-align: bottom; width: 7%; padding: 0px !important; }
+table.table-dataArray.table-rev .datalabel { border-right: 0px; text-align: left !important; padding: 10px 5px !important; }
+table.table-dataArray.table-rev .arrayLabel label { border-bottom: 1px dotted rgb(255, 255, 255); font: 16px / 1.3 ProximaNova-Regular; color: rgb(255, 255, 255); }
+table.table-dataArray.table-rev .dataArrayCell, table.table-dataArray.table-rev .dateRow { border-left: 1px solid rgb(72, 89, 117) !important; border-right: 0px !important; }
+table.table-dataArray.table-rev .dateRowLabel { text-align: center !important; font: 15px / 1 ProximaNova-Regular !important; background: transparent !important; padding: 0px !important; color: rgb(255, 255, 255) !important; }
+table.table-dataArray.table-rev .td { border-bottom: 0px; border-top: 5px solid rgb(72, 89, 117) !important; }
+table.table-dataArray .composite.greater { background: rgb(0, 122, 255); }
+table.table-dataArray .composite.lesser { background: rgb(225, 117, 228); }
+table.table-dataArray .compositeII.greater { background: rgb(37, 174, 96); }
+table.table-dataArray .compositeII.lesser { background: rgb(144, 69, 172); }
+table.table-dataArray .empirical.greater { background: rgb(55, 138, 230); }
+table.table-dataArray .empirical.lesser { background: rgb(57, 229, 231); }
+table.table-dataArray .longterm.greater { background: rgb(241, 197, 14); }
+table.table-dataArray .longterm.lesser { background: rgb(212, 82, 0); }
+table.table-dataArray .tradingCycle.negative { background: rgb(233, 77, 65); }
+table.table-dataArray .tradingCycle.up { background: rgb(37, 174, 96); }
+table.table-dataArray .directionChange.greater { background: rgb(0, 122, 255); }
+table.table-dataArray .panicCycle.greater { background: rgb(241, 197, 14); }
+table.table-dataArray .volatility.greater { background: rgb(233, 77, 65); }
+table.table-dataArray .volatility.lesser { background: rgb(154, 60, 53); }
+table.table-dataArray .ovnVolatility.greater { background: rgb(52, 73, 92); }
+table.table-dataArray .ovnVolatility.lesser { background: rgb(241, 197, 14); }
+#move-popup-01 { position: absolute; top: 30px; width: 100%; max-width: 1000px; z-index: 999; }
+#move-popup-01 .bl-chart { position: static !important; }
+.premium-mt-page .bl-chart .title-bl { font: 29px / 1 ProximaNova-Regular; }
+.premium-mt-page .bl-chart .title-bl { font: 28px / 1 ProximaNova-Regular; }
+.premium-mt-page .bl-chart .title-bl { font: 27px / 1 ProximaNova-Regular; }
+.premium-mt-page .bl-chart .title-bl { font: 26px / 1 ProximaNova-Regular; }
+.table-dataArray { border-radius: 3px; border-collapse: collapse; margin: auto; width: 100%; background: rgb(0, 0, 0); box-shadow: rgba(0, 0, 0, 0.1) 0px 5px 10px; animation: 5s ease 0s infinite normal none running float; table-layout: fixed; }
+table.table-dataArray tr { }
+table.table-dataArray tr .datalabel { padding-left: 10px; vertical-align: middle; background-repeat: repeat; width: 150px; border-right: 1px solid rgba(0, 0, 0, 0.3); }
+table.table-dataArray tr .arrayLabel { color: rgb(213, 221, 229); background-repeat: repeat; font-size: medium; font-weight: bolder; padding-left: 4px; height: 100%; width: 175px; text-align: left; }
+table.table-dataArray tr .arrayLabel label { border-bottom: 1px dotted gray; }
+table.table-dataArray td.first-child .arrayLabel { border-top-left-radius: 10px; }
+table.table-dataArray td.last-child .arrayLabel { border-bottom-left-radius: 10px; border-bottom-width: medium; border-bottom-style: none; border-bottom-color: currentcolor; }
+table.table-dataArray td { border-right: 1px solid rgb(0, 0, 0); border-bottom: 1px solid rgb(0, 0, 0); background-color: rgb(34, 34, 34); padding: 0px; }
+table.table-dataArray td.dataArrayCell { height: 40px; padding: 5px 0px 2px; text-align: left; vertical-align: bottom; font-weight: bolder; font-size: 18px; }
+table.table-dataArray td .dataArrayItem { box-shadow: rgb(0, 0, 0) 1px 2px; }
+table.table-dataArray td.dateRow { vertical-align: middle; background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgYGD4DwABBAEAgLvRWwAAAABJRU5ErkJggg=="); background-repeat: repeat; border-right: 0px; padding-bottom: 10px; }
+table.table-dataArray td.dateRow .dateRowLabel { color: rgb(213, 221, 229); background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNQVlb+DwACPwFpm/T5mAAAAABJRU5ErkJggg=="); background-repeat: repeat; font-size: small; font-weight: bolder; text-align: center; vertical-align: middle; height: 100%; padding-top: 10px; padding-bottom: 10px; overflow-wrap: break-word; font-size-adjust: 0.3 !important; }
+table.table-dataArray td.dateRow:nth-child(2) .dateRowLabel { border-bottom-left-radius: 10px; overflow-wrap: break-word; font-size-adjust: 0.3 !important; }
+table.table-dataArray td.dateRow:last-child .dateRowLabel { border-bottom-right-radius: 10px; overflow-wrap: break-word; font-size-adjust: 0.3 !important; }
+table.table-dataArray tr:not(:first-child), table.table-dataArray td { border-left-width: medium !important; border-left-style: none !important; border-left-color: currentcolor !important; border-top-width: medium !important; border-top-style: none !important; border-top-color: currentcolor !important; }
+table.table-dataArray tr { color: rgb(27, 30, 36); font-size: 14px; font-weight: normal; width: 100%; }
+table.table-dataArray tr:last-child td:first-child { border-bottom-left-radius: 3px; }
+table.table-dataArray tr:last-child td:last-child { border-bottom-right-radius: 3px; }
+table.table-dataArray td:last-child { border-right: 0px; }
+table.table-dataArray td.text-left { text-align: left; }
+table.table-dataArray .volatility { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN46ev4HwAGEQJ3EcXTOgAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .volatility.lesser { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN46ev4HwAGEQJ3EcXTOgAAAABJRU5ErkJggg=="); background-repeat: repeat; opacity: 0.6; }
+table.table-dataArray .tradingCycle { }
+table.table-dataArray .tradingCycle.negative { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN46ev4HwAGEQJ3EcXTOgAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .tradingCycle.up { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNQXZfwHwAEYgIzHdhQPAAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .tradingCycle.neutral { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4eJTvPwAHMwLEK5a/0QAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .compositeII { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNQXZfwHwAEYgIzHdhQPAAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .compositeII.lesser { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mOY4LrmPwAFawKBPEhsrAAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .composite { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgqPr/HwAEcAJ5nUdOwgAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .composite.lesser { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mN4WPrkPwAHrwM6PxN9zgAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .longterm { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4eJTvPwAHMwLEK5a/0QAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .longterm.lesser { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mO4EsTwHwAFSgImAFCxnAAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .directionChange { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgqPr/HwAEcAJ5nUdOwgAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .directionChange.lesser { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNgqPr/HwAEcAJ5nUdOwgAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .empirical { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mMw73r2HwAFSgKnqCievQAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .empirical.lesser { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mOwfPr8PwAGZQMFTbVrUwAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .panicCycle { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4eJTvPwAHMwLEK5a/0QAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .panicCycle.lesser { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4eJTvPwAHMwLEK5a/0QAAAABJRU5ErkJggg=="); background-repeat: repeat; }
+table.table-dataArray .ovnVolatility { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAGklEQVR42mM08Yz6z8DAwMDCwMDEwMDAwAAAG5AB3taBxFcAAAAASUVORK5CYII="); background-repeat: repeat; }
+table.table-dataArray .ovnVolatility.lesser { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4eJTvPwAHMwLEK5a/0QAAAABJRU5ErkJggg=="); background-repeat: repeat; }

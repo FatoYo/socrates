@@ -13,15 +13,16 @@ After logging in, for each ticker it:
 - supports Daily (D), Weekly (W), Monthly (M), Quarterly (Q) and Yearly (Y); some markets have no quarterly or yearly array, but their reversals are still stored
 - optionally, with `--screenshots`, draws each array from its data into the same cropped PNG the site's popup produced
 
-Everything goes into one `socrates.sqlite` next to `config.json`, created on the first run. The market catalogue and the Twelve Data symbol mapping are built into it from the shared `socrates-db` migrations.
+Everything goes into one `socrates.sqlite` next to `config.json`, created on the first run. The market catalogue and the Twelve Data symbol mapping are built into it from the shared `socrates-common` migrations.
 
 ## Installation
 
 ### First-time setup
 
 1. Make sure you have Python 3.11 or higher installed
-2. Configure your credentials in `config.json` (see Configuration section)
-3. Run the script - it will automatically create the virtual environment and install dependencies on first run
+2. Keep the `socrates-common` folder of the repository next to this one (it holds the database setup and the array drawing); the script needs nothing else from the Socrates web app
+3. Configure your credentials and markets in `config.json` (see Configuration section)
+4. Run the script - it will automatically create the virtual environment and install dependencies on first run
 
 ```bash
 ./socrates-arrays.sh
@@ -46,12 +47,22 @@ cp config.example.json config.json
   },
   "tickers": {
     "TQQQ": {
-      "url": "https://standard.socratesplatform.com/Research/TQQQ",
-      "archivePath": "/path/to/save/screenshots"
+      "marketId": "6227aa32cd03993bec015eca",
+      "archivePath": "/path/to/arrays/TQQQ"
     }
   }
 }
 ```
+
+Each market is a key (the ticker, your label for it) with its Socrates market ID (`marketId`); the script opens the market's current analysis from the ID. `archivePath` is only needed with `--screenshots`. The Socrates web app fills both in when you add a market on its Settings page.
+
+#### Finding a market ID
+
+1. Log in to the Socrates Platform and open the market's page.
+2. View the page source: `Ctrl` + `U` (Windows, Linux) or `Option` + `Cmd` + `U` (Mac).
+3. Search the source for `ResearchItemId`. Its `value` is the market ID, 24 characters, e.g. `5c41719e2bbac1517cff4b48` for VOO.
+
+The ID in the page's address (`analysisId=…`) is a different one: it changes with every new analysis.
 
 ## Usage
 
@@ -68,29 +79,21 @@ Extract daily arrays for TQQQ:
 ./socrates-arrays.sh -d --ticker "TQQQ"
 ```
 
-Extract all timeframes for multiple tickers:
+Extract all timeframes and their reversals for two tickers:
 ```bash
-./socrates-arrays.sh -dwm --ticker "TQQQ,UCO"
+./socrates-arrays.sh -dwmqy --ticker "TQQQ,UCO"
 ```
-
-Extract all timeframes with their reversals:
-```bash
-./socrates-arrays.sh -dwm --reversals
-```
-
-Save only the weekly and monthly reversals, without arrays:
+Store only the weekly and monthly reversals, without arrays:
 ```bash
 ./socrates-arrays.sh -wm --reversals-only
 ```
-
-Extract weekly arrays for all configured tickers:
+Store only the weekly arrays of all configured tickers, without reversals:
 ```bash
-./socrates-arrays.sh -w
+./socrates-arrays.sh -w --arrays-only
 ```
-
-Extract daily arrays with a visible browser window:
+Also save the daily arrays as pictures:
 ```bash
-./socrates-arrays.sh -d --interactive
+./socrates-arrays.sh -d --screenshots
 ```
 
 Also show progress (login steps, each array processed and saved):
@@ -105,8 +108,10 @@ Also show progress (login steps, each array processed and saved):
 - `-m, --monthly`: Monthly timeframe
 - `-q, --quarterly`: Quarterly timeframe
 - `-y, --yearly`: Yearly timeframe
-- `--reversals`: Also store the reversals of the chosen timeframes
+- `--arrays-only`: Store only the arrays, without the reversals
 - `--reversals-only`: Store only the reversals, without the arrays
+
+Without either, both the arrays and the reversals are stored. The two can't be combined.
 - `--screenshots`: Also save each array as a cropped PNG in the ticker's archive folder
 - `--ticker TICKER`: Comma-separated list of tickers (e.g., TQQQ,UCO)
 - `--log-level LEVEL`: Lowest level of log messages to show: `debug`, `info` (default), `warning` or `error`
@@ -114,7 +119,7 @@ Also show progress (login steps, each array processed and saved):
 
 The timeframe flags can be combined (`-dwm`). If none is given, Daily is used.
 If no ticker is specified, all tickers in config.json are processed.
-`--screenshots` needs an `archivePath` per ticker in `config.json`; without it, no folders are needed.
+`--screenshots` needs an `archivePath` per ticker (see Configuration); without it, no folders are needed.
 
 ## Logging
 
@@ -167,7 +172,7 @@ With `--screenshots`, one ticker page is opened in the browser and every array i
 
 ## The database
 
-Everything is stored in `socrates.sqlite` next to `config.json`, shared with the Socrates web app. Its schema and the market catalogue come from the migrations in the `socrates-db` folder, applied on the first open.
+Everything is stored in `socrates.sqlite` next to `config.json`, shared with the Socrates web app. Its schema and the market catalogue come from the migrations in the `socrates-common` folder, applied on the first open.
 
 - `arrays` and `array_cells`: one row per array (keyed by its analysis ID) and one row per value (12 columns x 9 indicators), with the full date of each column.
 - `reversals`: one row per reversal, with its market, timeframe, direction, price, the position and order numbers, the Major, Double and Extended flags, and whether it is active or elected (and in which day, week or month). New reversals are added and an elected one is updated, so elected reversals are kept after they leave the site's list. Each row records the analysis it was first seen in (`source`), first seen elected in (`elected_source`) and last seen in (`last_source`).

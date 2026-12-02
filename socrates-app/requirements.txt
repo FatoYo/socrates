@@ -3,3 +3,6 @@ markdown>=3.11.3
 nh3>=0.3.7
 tzdata>=2026.6
 waitress>=3.0.2
+# "Save array" draws the picture with headless Chrome, like the arrays extractor
+selenium>=4.52.0
+Pillow>=13.0.0

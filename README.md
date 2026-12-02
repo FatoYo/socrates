@@ -14,17 +14,17 @@ A self-hosted web app for your Socrates subscription. It keeps a local archive o
 
 ![Timing arrays page](docs/screenshot-arrays.png)
 
-- Daily, Weekly and Monthly arrays of every market you subscribe to.
+- Daily, Weekly, Monthly, Quarterly and Yearly arrays of every market you subscribe to, kept as data and drawn in the browser; save any of them as a picture.
 - A calendar that only offers dates with an array.
-- Two arrays side by side, the second following the first one's date.
-- Keyboard navigation: arrows for dates and tickers, `D` / `W` / `M` for the time frame, `Option` + `S` to find a ticker.
+- Two arrays side by side, the second following the first one's date (the same day, week, month, quarter or year).
+- Keyboard navigation: arrows for dates and tickers, `D` / `W` / `M` / `Q` / `Y` for the time frame, `Option` + `S` to find a ticker.
 
 ### Reversals and price chart
 
 ![Price chart with reversals](docs/screenshot-charts.png)
 
 - Daily candles of the array's ticker next to it, from [Twelve Data](https://twelvedata.com/) (a free API key is enough).
-- The weekly and monthly reversals drawn as horizontal rays, major ones prioritized.
+- The weekly, monthly, quarterly and yearly reversals drawn as horizontal rays, major ones prioritized.
 - `H` marks the array's date on the chart, `R` shows or hides the reversals, and the chart can be maximized.
 
 ### Blog archive
@@ -36,9 +36,9 @@ A self-hosted web app for your Socrates subscription. It keeps a local archive o
 
 ### Automatic downloads
 
-- Arrays and reversals every morning: daily Tuesday to Saturday, weekly on Saturday, monthly on the 1st. Failed ones are retried.
+- Arrays and reversals every morning: daily Tuesday to Saturday, weekly on Saturday, monthly on the 1st, quarterly on the 1st of each quarter and yearly on 1 January. Failed ones are retried.
+- Optionally a picture of every array in its ticker's folder (off by default).
 - New blog posts every 12 hours.
-- **Download now** on the Arrays and Blog pages, and a Logs page with the output of every run.
 
 ## How it works
 
@@ -47,10 +47,11 @@ The web app runs two downloaders on its schedule. Both also work on their own fr
 | Folder | What it does |
 |--------|--------------|
 | [`socrates-app/`](socrates-app/README.md) | The web app: browsing, chart, settings, schedule and logs |
-| [`socrates-arrays-extractor/`](socrates-arrays-extractor/README.md) | Saves the timing arrays as images, one folder per ticker, and the reversals in a SQLite database |
+| [`socrates-arrays-extractor/`](socrates-arrays-extractor/README.md) | Saves the timing arrays and reversals in the Socrates database (`socrates.sqlite`), and optionally the arrays as pictures, one folder per ticker |
+| [`socrates-common/`](socrates-common/) | Shared by both: the database schema and market catalogue (migrations) and the array drawing |
 | [`ae-blog/`](ae-blog/README.md) | Saves the blog posts as markdown files with Obsidian-compatible front matter, one folder per year |
 
-Arrays and posts are plain files in folders you choose, so you can use them outside the app too.
+Posts and array pictures are plain files in folders you choose, and the arrays and reversals are in one SQLite file, so you can use them outside the app too (for example with DuckDB).
 
 ## Installation
 
@@ -67,7 +68,7 @@ mkdir -p data arrays blog
 docker compose up -d
 ```
 
-Open `http://<server>:3141`. Under **Settings › Archive**, enter your Socrates login and set the folders to `/archive/arrays` and `/archive/blog`, then add your markets under **Settings › Markets**. Data, arrays and posts go to the `data`, `arrays` and `blog` folders; the comments in the file explain how to change them.
+Open `http://<server>:3141`. Under **Settings › Archive**, enter your Socrates login and set the folders to `/archive/arrays` and `/archive/blog`, then add your markets under **Settings › Markets** by searching for their ticker or name. The arrays and reversals are kept in the `data` folder, array pictures go to `arrays` and posts to `blog`; the comments in the file explain how to change them.
 
 #### Server setup
 
@@ -97,7 +98,7 @@ gh attestation verify oci://ghcr.io/fatoyo/socrates:1.2 --owner FatoYo
 ```
 Each version is also listed under [Releases](https://github.com/FatoYo/socrates/releases).
 
-**Data and security.** Settings, logins, reversals, logs and the schedule are kept in the data folder (`DATA_LOCATION`, `./data` in the quick start). Back it up and keep it private: it holds your Socrates password and Twelve Data key. The container runs as a regular user without extra privileges, on a read-only filesystem, and only sees its data folder and the two archive folders. The app has no login of its own, so publish it only on your home network or a VPN such as Tailscale. To reach it from the internet, put it behind a service that adds a login, for example a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) with Cloudflare Access, [Pangolin](https://github.com/fosrl/pangolin), or a reverse proxy with an identity provider such as [Pocket ID](https://github.com/pocket-id/pocket-id) or [Authelia](https://www.authelia.com/). Never publish it on the internet without one.
+**Data and security.** Settings, logins, the Socrates database (arrays and reversals), logs and the schedule are kept in the data folder (`DATA_LOCATION`, `./data` in the quick start). Back it up and keep it private: it holds your Socrates password and Twelve Data key. The container runs as a regular user without extra privileges, on a read-only filesystem, and only sees its data folder and the two archive folders. The app has no login of its own, so publish it only on your home network or a VPN such as Tailscale. To reach it from the internet, put it behind a service that adds a login, for example a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) with Cloudflare Access, [Pangolin](https://github.com/fosrl/pangolin), or a reverse proxy with an identity provider such as [Pocket ID](https://github.com/pocket-id/pocket-id) or [Authelia](https://www.authelia.com/). Never publish it on the internet without one.
 
 ### Locally on a Mac or Windows PC
 

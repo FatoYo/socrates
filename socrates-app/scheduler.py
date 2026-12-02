@@ -24,7 +24,8 @@ from collections import deque
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, available_timezones
-
+import data as data_mod
+import arrayrender  # from socrates-common, put on the path by data
 APP_DIR = Path(__file__).resolve().parent
 PACKAGE_DIR = APP_DIR.parent
 ARRAYS_DIR = PACKAGE_DIR / "socrates-arrays-extractor"
@@ -46,7 +47,7 @@ STATE_FILE = (DATA_DIR or APP_DIR) / ".state" / "scheduler.json"
 
 SOCRATES_URL = "https://standard.socratesplatform.com/"
 PLACEHOLDER_USERNAMES = {"", "your-email@example.com"}
-FRAME_ORDER = "DWM"
+FRAME_ORDER = "DWMQY"
 TICK_SECONDS = 20
 CLEANUP_EVERY_SECONDS = 6 * 3600
 MAX_LOG_LINES = 5000
@@ -61,8 +62,11 @@ LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"]
 LEVEL_RANK = {name: i for i, name in enumerate(LEVELS)}
 LEVEL_RANK["CRITICAL"] = LEVEL_RANK["ERROR"]
 LINE_RE = re.compile(r"^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\] (DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(.*)$")
-SAVED_RE = re.compile(r"\bSaved: \d{8} ([DWM]) (.+)\.png$")
-REVERSALS_SAVED_RE = re.compile(r"\bReversals saved: (\S+) ([DWM]),")
+# What the arrays extractor logs per ticker and timeframe (a ticker may contain spaces)
+ARRAY_RE = re.compile(r"\bArray: (.+) ([DWMQY]) \d{4}-\d{2}-\d{2}")
+NO_ARRAY_RE = re.compile(r"\bNo array: (.+) ([DWMQY]),")     # the market has none (Q, Y)
+REVERSALS_RE = re.compile(r"\bReversals: (.+) ([DWMQY]), ")
+SAVED_RE = re.compile(r"\bSaved: \d{8} ([DWMQY]) (.+)\.png$")  # with --screenshots
 ERROR_LINE_RE = re.compile(r"^(Traceback \(most recent call last\)|[A-Za-z_.]*(Error|Exception)\b)")
 APP_PREFIX = "Socrates app: "
 SCHEDULED_PAGES = {"blog-public": "1-2", "blog-private": "1"}
@@ -96,7 +100,6 @@ def write_json(path, data, private=False):
 # --------------------------------------------------------------------------- extractor configs
 
 _config_lock = threading.Lock()
-TICKER_RE = re.compile(r"^[A-Z0-9]{1,16}$")
 
 
 def _load_config(path):
@@ -119,14 +122,25 @@ def _arrays_config():
 
 
 def _sync_archive_paths(cfg, arrays_root):
-    """Every ticker is saved to <arrays root>/<TICKER>. Returns True when something changed."""
+    """Every ticker's pictures are saved to <arrays root>/<TICKER>. Returns True when something changed."""
     changed = False
     for symbol, entry in cfg["tickers"].items():
-        want = os.path.join(arrays_root, symbol)
+        want = os.path.join(arrays_root, arrayrender.file_label(symbol)) if arrays_root else None
         if entry.get("archivePath") != want or entry.get("ticker") != symbol:
-            entry["archivePath"], entry["ticker"] = want, symbol
+            entry["ticker"] = symbol
+            if want:
+                entry["archivePath"] = want
+            else:
+                entry.pop("archivePath", None)
             changed = True
     return changed
+
+
+def ticker_markets():
+    """{ticker: market ID} of the tickers in the extractor config"""
+    with _config_lock:
+        cfg = _arrays_config()
+    return {t: e.get("marketId") for t, e in cfg["tickers"].items() if isinstance(e, dict)}
 
 
 def _write_arrays_config(cfg):
@@ -138,7 +152,7 @@ def _credentials_set(creds):
     return bool(creds.get("password")) and creds.get("username", "") not in PLACEHOLDER_USERNAMES
 
 
-def extractor_settings(arrays_root):
+def extractor_settings(arrays_root, db_path):
     """Ticker list and login status for the Settings page. Never returns the password."""
     with _config_lock:
         cfg = _arrays_config()
@@ -148,10 +162,13 @@ def extractor_settings(arrays_root):
     creds = cfg["credentials"]
     tickers = []
     for symbol, entry in sorted(cfg["tickers"].items()):
-        folder = os.path.join(arrays_root, symbol) if arrays_root else ""
+        folder = os.path.join(arrays_root, arrayrender.file_label(symbol)) if arrays_root else ""
+        market = data_mod.market(db_path, entry.get("marketId")) or {}
         tickers.append({
             "symbol": symbol,
-            "url": entry.get("url", ""),
+            "marketId": entry.get("marketId", ""),
+            "name": market.get("name") or "",
+            "sector": market.get("sector") or "",
             "folder": folder,
             "folderExists": bool(folder) and os.path.isdir(folder),
         })
@@ -186,72 +203,49 @@ def set_credentials(username, password):
         write_json(BLOG_CONFIG, blog, private=True)
 
 
-def add_ticker(symbol, url, arrays_root):
-    symbol = (symbol or "").strip().upper()
-    url = (url or "").strip()
-    if not arrays_root:
-        raise ValueError("Set the timing arrays folder first.")
-    if not TICKER_RE.match(symbol):
-        raise ValueError("A ticker symbol uses only letters and digits, e.g. TQQQ.")
-    if not url.startswith(SOCRATES_URL):
-        raise ValueError(f"The URL must be a Socrates Platform page starting with {SOCRATES_URL}")
-    with _config_lock:
-        cfg = _arrays_config()
-        if symbol in cfg["tickers"]:
-            raise ValueError(f"{symbol} is already in the list.")
-        folder = os.path.join(arrays_root, symbol)
-        try:
-            os.makedirs(folder, exist_ok=True)
-        except OSError as e:
-            raise ValueError(f"Could not create the folder {folder}: {e.strerror or e}") from None
-        cfg["tickers"][symbol] = {"ticker": symbol, "url": url, "archivePath": folder}
-        _sync_archive_paths(cfg, arrays_root)
-        _write_arrays_config(cfg)
-    return symbol
-
-
-def save_tickers(add, remove, arrays_root):
-    """Apply the ticker changes from the Settings page in one write: remove the symbols in
-    `remove`, add the {symbol, url} entries in `add` (creating their folders). Everything is
-    checked before anything is changed. Returns (added symbols, removed symbols)."""
-    if not arrays_root:
-        raise ValueError("Set the timing arrays folder first.")
+def save_tickers(add, remove, arrays_root, db_path):
+    """Apply the ticker changes from the Settings page in one write: remove the tickers in `remove`,
+    add the markets in `add` ([{marketId}], their ticker comes from the market catalogue), creating
+    their picture folders when the arrays folder is set. Everything is checked before anything is
+    changed. Returns (added tickers, removed tickers)."""
     if not isinstance(add, list) or not isinstance(remove, list):
         raise ValueError("Invalid ticker changes.")
     with _config_lock:
         cfg = _arrays_config()
         removed = []
         for symbol in remove:
-            symbol = str(symbol).strip().upper()
+            symbol = str(symbol)
             if symbol not in cfg["tickers"]:
                 raise ValueError(f"{symbol} is not in the list.")
             removed.append(symbol)
-        keep = set(cfg["tickers"]) - set(removed)
-        added = []
+        kept = {t: e for t, e in cfg["tickers"].items() if t not in removed}
+        added = []   # (ticker, market ID)
         for entry in add:
             entry = entry if isinstance(entry, dict) else {}
-            symbol = str(entry.get("symbol", "")).strip().upper()
-            url = str(entry.get("url", "")).strip()
-            if not TICKER_RE.match(symbol):
-                raise ValueError(f"'{symbol}': a ticker symbol uses only letters and digits, e.g. TQQQ.")
-            if not url.startswith(SOCRATES_URL):
-                raise ValueError(f"{symbol}: the URL must be a Socrates Platform page starting with {SOCRATES_URL}")
-            if symbol in keep or any(a[0] == symbol for a in added):
-                raise ValueError(f"{symbol} is already in the list.")
-            added.append((symbol, url))
-        for symbol, _ in added:
-            folder = os.path.join(arrays_root, symbol)
-            try:
-                os.makedirs(folder, exist_ok=True)
-            except OSError as e:
-                raise ValueError(f"Could not create the folder {folder}: {e.strerror or e}") from None
+            market = data_mod.market(db_path, str(entry.get("marketId", "")))
+            if not market:
+                raise ValueError("That market is not in the Socrates market list.")
+            symbol = market["ticker"]
+            if any(e.get("marketId") == market["marketId"] for e in kept.values()) \
+                    or any(m == market["marketId"] for _, m in added):
+                raise ValueError(f"{symbol}: already subscribed.")
+            if symbol in kept or any(t == symbol for t, _ in added):
+                raise ValueError(f"{symbol}: ticker in use by a subscribed market.")
+            added.append((symbol, market["marketId"]))
+        if arrays_root:
+            for symbol, _ in added:
+                folder = os.path.join(arrays_root, arrayrender.file_label(symbol))
+                try:
+                    os.makedirs(folder, exist_ok=True)
+                except OSError as e:
+                    raise ValueError(f"Could not create the folder {folder}: {e.strerror or e}") from None
         for symbol in removed:
             del cfg["tickers"][symbol]
-        for symbol, url in added:
-            cfg["tickers"][symbol] = {"ticker": symbol, "url": url, "archivePath": os.path.join(arrays_root, symbol)}
+        for symbol, market_id in added:
+            cfg["tickers"][symbol] = {"ticker": symbol, "marketId": market_id}
         _sync_archive_paths(cfg, arrays_root)
         _write_arrays_config(cfg)
-    return [a[0] for a in added], removed
+    return [t for t, _ in added], removed
 
 
 def remove_ticker(symbol):
@@ -294,6 +288,7 @@ DEFAULT_SCHEDULE = {
     "arraysEnabled": True,
     "arraysRetryHours": 1,
     "arraysMaxAttempts": 3,    # total runs per day, the first one included
+    "arraysScreenshots": False,  # also save each array as a PNG in the ticker's folder
     "publicEnabled": True,
     "publicEveryHours": 12,
     "privateEnabled": True,
@@ -354,7 +349,7 @@ def validate_schedule(data):
     number("publicEveryHours", "Public blog interval (hours)", 1, 168)
     number("privateEveryHours", "Private blog interval (hours)", 1, 168)
     number("logRetentionDays", "Keep logs for (days)", 1, 3650)
-    for key in ("arraysEnabled", "publicEnabled", "privateEnabled"):
+    for key in ("arraysEnabled", "arraysScreenshots", "publicEnabled", "privateEnabled"):
         out[key] = bool(data.get(key))
     return out
 
@@ -366,7 +361,8 @@ ANCHOR = datetime(2026, 1, 1)
 
 def array_frames_for(day):
     """Arrays to extract on a given date (the run is in the morning, before the market opens).
-    Tue-Sat: daily (the previous day's close). Saturday also weekly. The 1st also monthly.
+    Tue-Sat: daily (the previous day's close). Saturday also weekly. The 1st also monthly, the 1st
+    of January, April, July and October also quarterly, and 1 January also yearly.
     Monday has no daily: Friday's close was already saved on Saturday."""
     weekday = day.weekday()  # Monday = 0
     frames = []
@@ -376,6 +372,10 @@ def array_frames_for(day):
         frames.append("W")
     if day.day == 1:
         frames.append("M")
+        if day.month in (1, 4, 7, 10):
+            frames.append("Q")
+        if day.month == 1:
+            frames.append("Y")
     return frames
 
 
@@ -563,8 +563,8 @@ class Scheduler:
         return array_frames_for(self._now(sched).date()) or ["D"]
 
     def queue_new_ticker(self, symbol):
-        """Download the daily, weekly and monthly arrays of a ticker that was just added, so the
-        current week's and month's arrays are not missing until the next weekly/monthly run.
+        """Download every timeframe of a ticker that was just added, so its current week's, month's,
+        quarter's and year's arrays are not missing until their next scheduled run.
         Queued even while another arrays run is busy; several new tickers share one run."""
         wanted = [f"{symbol} {f}" for f in FRAME_ORDER]
         with self.lock:
@@ -586,7 +586,7 @@ class Scheduler:
                 frames = self.scheduled_frames_today()
             frames = _sort_frames(f for f in (frames or []) if f in FRAME_ORDER)
             if not frames:
-                raise ValueError("Pick at least one of Daily, Weekly or Monthly.")
+                raise ValueError("Pick at least one of Daily, Weekly, Monthly, Quarterly or Yearly.")
             params = {"frames": frames, "attempt": 1}
         elif not as_scheduled:
             pages = str(pages or "").replace(" ", "")
@@ -627,9 +627,13 @@ class Scheduler:
         with a message when the run cannot start because something is not set up."""
         job = item["job"]
         if job == "arrays":
+            sched = schedule_settings(settings)
+            shots = sched["arraysScreenshots"]
             root = settings.get("arraysRoot")
-            if not root or not os.path.isdir(root):
-                raise ValueError("the timing arrays folder is not set or not reachable (Settings)")
+            if root and not os.path.isdir(root):
+                root = None
+            if shots and not root:
+                raise ValueError("saving the array pictures needs the timing arrays folder (Settings)")
             if not ARRAYS_SCRIPT.is_file():
                 raise ValueError(f"the arrays extractor was not found at {ARRAYS_SCRIPT}")
             with _config_lock:
@@ -640,11 +644,11 @@ class Scheduler:
                 raise ValueError("the Socrates username and password are not set (Settings)")
             if item.get("remaining"):
                 # Tickers removed from the list since this run was queued are left out.
-                requested = [r for r in item["remaining"] if r.split(" ")[0] in cfg["tickers"]]
+                requested = [r for r in item["remaining"] if r.rsplit(" ", 1)[0] in cfg["tickers"]]
                 if not requested:
                     raise ValueError("its tickers are no longer in the list (Settings)")
-                tickers = sorted({r.split(" ")[0] for r in requested})
-                frames = _sort_frames(r.split(" ")[1] for r in requested)
+                tickers = sorted({r.rsplit(" ", 1)[0] for r in requested})
+                frames = _sort_frames(r.rsplit(" ", 1)[1] for r in requested)
                 ticker_args = ["--ticker", ",".join(tickers)]
             else:
                 tickers = sorted(cfg["tickers"])
@@ -656,8 +660,8 @@ class Scheduler:
             flags = "-" + "".join(f.lower() for f in frames)
             # The extractor reads config.json from its own folder unless told otherwise.
             config_args = ["--config", str(ARRAYS_CONFIG)] if DATA_DIR else []
-            return (["/bin/bash", str(ARRAYS_SCRIPT), flags, "--reversals", "--log-level", "debug",
-                     *ticker_args, *config_args],
+            return (["/bin/bash", str(ARRAYS_SCRIPT), flags, *(["--screenshots"] if shots else []),
+                     "--log-level", "debug", *ticker_args, *config_args],
                     ARRAYS_DIR, requested)
         root = settings.get("blogRoot")
         if not root or not os.path.isdir(root):
@@ -716,8 +720,10 @@ class Scheduler:
             f.write(f"[{_human(self._now(sched))}] {level:<7} {APP_PREFIX}{message}\n")
             f.flush()
 
-        # "TICKER F" items whose array, and whose reversals, were saved
-        saved, rev_saved, summary, timed_out, code = set(), set(), "", False, None
+        # "TICKER F" items whose array (or the note that the market has none), reversals and,
+        # with --screenshots, picture were saved
+        arrays_done, no_array, rev_saved, pictures = set(), set(), set(), set()
+        summary, timed_out, code = "", False, None
         with open(log_path, "w", encoding="utf-8") as f:
             what = {"schedule": "Scheduled run", "retry": "Retry", "manual": "Manual run",
                     "new-ticker": "Run for a new ticker"}[item["trigger"]]
@@ -769,12 +775,20 @@ class Scheduler:
                     if m:
                         if m.group(2) in ("INFO", "WARNING", "ERROR", "CRITICAL"):
                             summary = m.group(3)
-                        hit = SAVED_RE.search(m.group(3))
+                        text = m.group(3)
+                        hit = ARRAY_RE.search(text)
                         if hit:
-                            saved.add(f"{hit.group(2)} {hit.group(1)}")
-                        hit = REVERSALS_SAVED_RE.search(m.group(3))
+                            arrays_done.add(f"{hit.group(1)} {hit.group(2)}")
+                        hit = NO_ARRAY_RE.search(text)
+                        if hit:
+                            arrays_done.add(f"{hit.group(1)} {hit.group(2)}")
+                            no_array.add(f"{hit.group(1)} {hit.group(2)}")
+                        hit = REVERSALS_RE.search(text)
                         if hit:
                             rev_saved.add(f"{hit.group(1)} {hit.group(2)}")
+                        hit = SAVED_RE.search(text)
+                        if hit:
+                            pictures.add(f"{hit.group(2)} {hit.group(1)}")  # "FILE-LABEL F"
                 code = proc.wait()
                 timer.cancel()
                 self._end_group(proc)
@@ -788,7 +802,7 @@ class Scheduler:
                 app_line(f, "INFO", "Finished successfully")
             elif code == OUTDATED_EXIT and job == "arrays" and not timed_out:
                 # Nothing failed, but the site still served old arrays for some tickers. They have
-                # no "Saved:" line, so they are retried below like failed ones.
+                # no "Array:" line, so they are retried below like failed ones.
                 status = "outdated"
                 app_line(f, "WARNING", "Finished, but some arrays were outdated on the Socrates Platform")
             else:
@@ -801,9 +815,18 @@ class Scheduler:
             record.update(status=status, exitCode=code, summary=summary, end=_human(self._now(sched)))
 
             if job == "arrays" and status != "success":
-                # An item is done when both its array and its reversals were saved; a retry
-                # downloads both again.
-                remaining = [r for r in requested if r not in saved or r not in rev_saved]
+                # An item is done when its array (or the note that the market has none) and its
+                # reversals were saved, and its picture when pictures are saved; a retry downloads
+                # everything of it again.
+                shots = "--screenshots" in cmd
+
+                def done(r):
+                    ticker, frame = r.rsplit(" ", 1)
+                    if r not in arrays_done or r not in rev_saved:
+                        return False
+                    return not shots or r in no_array or f"{arrayrender.file_label(ticker)} {frame}" in pictures
+
+                remaining = [r for r in requested if not done(r)]
                 record["remaining"] = remaining
                 if not remaining:
                     app_line(f, "INFO", "All requested arrays and reversals were saved, no retry needed")

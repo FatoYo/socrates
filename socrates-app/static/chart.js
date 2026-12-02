@@ -9,10 +9,13 @@ const PriceChart = {
   library: null,  // promise of the loaded library
   VISIBLE: 100,   // candles in view when a chart opens; the rest of the year is a scroll or zoom away
   /* Reversal rays: width by timeframe, colour by timeframe and direction (elected: grey),
-     dashed unless the reversal is Major (or Double). */
+     dashed unless the reversal is Major (or Double). Quarterly and yearly have one colour for both
+     directions. */
   RAY_STYLE: {
-    W: { width: 2, bullish: '#22c55e', bearish: '#ef4444', elected: '#9ca3af' },
-    M: { width: 3, bullish: '#15803d', bearish: '#991b1b', elected: '#4b5563' },
+    W: { name: 'Weekly', width: 2, bullish: '#22c55e', bearish: '#ef4444', elected: '#9ca3af' },
+    M: { name: 'Monthly', width: 3, bullish: '#15803d', bearish: '#991b1b', elected: '#4b5563' },
+    Q: { name: 'Quarterly', width: 3, bullish: '#eab308', bearish: '#eab308', elected: '#4b5563' },
+    Y: { name: 'Yearly', width: 3, bullish: '#f97316', bearish: '#f97316', elected: '#4b5563' },
   },
 
   load() {
@@ -47,16 +50,21 @@ const PriceChart = {
     return `${wd} ${String(d.getUTCDate()).padStart(2, '0')} ${MONTH_SHORT[d.getUTCMonth()]} ${d.getUTCFullYear()}`;
   },
 
-  /** One-line key to the reversal rays: "Weekly" with its bullish and bearish colours, its elected
-   *  grey, the same for Monthly, then dashed (Regular) and solid (Major) lines. */
-  legend(frames) {
+  /** One-line key to the reversal rays on the chart: each timeframe that has rays, with its bullish
+   *  and bearish colours (one colour when both are the same) and, when it has elected rays, its
+   *  elected grey; then dashed (Regular) and solid (Major) lines. `rays` are reversalRays' result. */
+  legend(rays) {
+    const frames = [...new Set((rays || []).map((r) => r.timeframe))];
+    const elected = new Set((rays || []).filter((r) => r.elected).map((r) => r.timeframe));
     const sample = (color, width, dashed) => h('span', { class: 'ray-sample', style: `border-top: ${width}px ${dashed ? 'dashed' : 'solid'} ${color}` });
     const item = (label, ...samples) => h('span', { class: 'ray-item' }, ...samples, h('span', null, label));
     const items = [];
-    for (const [tf, name] of [['W', 'Weekly'], ['M', 'Monthly']]) {
+    for (const tf of ['W', 'M', 'Q', 'Y']) {
       if (!frames.includes(tf)) continue;
       const s = this.RAY_STYLE[tf];
-      items.push(item(name, sample(s.bullish, s.width), sample(s.bearish, s.width)), item('Elected', sample(s.elected, s.width)));
+      const colours = s.bullish === s.bearish ? [sample(s.bullish, s.width)] : [sample(s.bullish, s.width), sample(s.bearish, s.width)];
+      items.push(item(s.name, ...colours));
+      if (elected.has(tf)) items.push(item('Elected', sample(s.elected, s.width)));
     }
     if (!items.length) return null;
     items.push(item('Regular', sample('currentColor', 2, true)), item('Major', sample('currentColor', 2, false)));
@@ -208,7 +216,7 @@ const PriceChart = {
 
   /**
    * Rays for the reversals the server chose, on these candles. `counts` maps each timeframe to show
-   * to the number of top reversals per group (active bullish, active bearish, elected), e.g. { W: 3, M: 3 }.
+   * to the number of top reversals per group (active bullish, active bearish, elected), e.g. { W: 3, M: 3, Q: 1, Y: 1 }.
    */
   reversalRays(reversals, candles, counts) {
     return (reversals || []).filter((r) => r.rank < (counts[r.timeframe] || 0)).map((r) => {
@@ -216,8 +224,8 @@ const PriceChart = {
       // The ray starts at the last candle on or before its start day; before the data, at the left edge
       let from = null;
       for (let i = candles.length - 1; i >= 0; i--) if (candles[i].time <= r.start) { from = i; break; }
-      return { from, price: r.price, width: style.width, dashed: !(r.major || r.double),
-               color: r.status === 'elected' ? style.elected : style[r.direction] };
+      return { from, price: r.price, width: style.width, dashed: !(r.major || r.double), timeframe: r.timeframe,
+               elected: r.status === 'elected', color: r.status === 'elected' ? style.elected : style[r.direction] };
     });
   },
 

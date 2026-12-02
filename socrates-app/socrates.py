@@ -2,8 +2,9 @@
 """
 Socrates - browse Socrates Platform timing arrays and the Armstrong Economics blog archive.
 
-A small local web server. It reads two folders configured on the Settings page:
-  * the arrays root: one subfolder per ticker, holding "YYYYMMDD <D|W|M> <TICKER>.png|jpg|jpeg"
+A small local web server. It reads the Socrates database (socrates.sqlite, written by the arrays
+extractor) and two folders configured on the Settings page:
+  * the arrays root: one subfolder per ticker, holding "YYYYMMDD <D|W|M|Q|Y> <TICKER>.png|jpg|jpeg"
   * the blog root:   one subfolder per year, holding "YYYY-MM-DD [(PB) ]<Title>.md"
 and serves a single-page app from ./static.
 """
@@ -24,6 +25,9 @@ import markdown
 import nh3
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
+import data as data_mod  # first: puts socrates-common on the path
+import arrayimage
+import arrayrender
 import charts as charts_mod
 import scheduler as sched_mod
 
@@ -35,11 +39,13 @@ CACHE_DIR = DATA_DIR / ".cache"
 BLOG_CACHE_FILE = CACHE_DIR / "blog-index.json"
 CHART_KEY = "twelveDataApiKey"    # settings.json key of the Twelve Data API key (never sent to the browser)
 CHART_KEY_RE = re.compile(r"^[A-Za-z0-9]{16,64}$")
-CHART_TICKER_RE = re.compile(r"^[A-Z0-9]{1,16}$")
 CHARTS = charts_mod.Candles(DATA_DIR / "prices.sqlite")
-REVERSALS_DB = sched_mod.ARRAYS_CONFIG.parent / "reversals.sqlite"  # written by the arrays extractor
+# The Socrates database, next to the arrays extractor's config (the extractor writes it)
+SOCRATES_DB = sched_mod.ARRAYS_CONFIG.parent / data_mod.DB_NAME
+data_mod.ensure(SOCRATES_DB)   # schema and market catalogue, also before the first extractor run
 # Defaults of settings.json "chartReversals"; the counts are the top N per group (1-5)
-CHART_REVERSALS = {"shown": True, "weekly": True, "monthly": True, "weeklyCount": 3, "monthlyCount": 3}
+CHART_REVERSALS = {"shown": True, "weekly": True, "monthly": True, "quarterly": True, "yearly": True,
+                   "weeklyCount": 3, "monthlyCount": 3, "quarterlyCount": 1, "yearlyCount": 1}
 
 
 def _reversal_value(key, value, default):
@@ -81,7 +87,7 @@ ARRAYS_TTL_SECONDS = 20       # how long an arrays scan is reused before rescann
 BLOG_TTL_SECONDS = 60         # how long a blog scan is reused before rescanning
 SKIPPED_ARRAY_FOLDERS = {"GMW"}  # folders in the arrays root that hold no timing arrays
 
-ARRAY_FILE_RE = re.compile(r"^(\d{8}) ([DWM]) (.+)\.(png|jpe?g)$", re.IGNORECASE)
+ARRAY_FILE_RE = re.compile(r"^(\d{8}) ([DWMQY]) (.+)\.(png|jpe?g)$", re.IGNORECASE)
 YEAR_DIR_RE = re.compile(r"^(19|20)\d{2}$")
 BLOG_FILE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}) (\(PB\) )?(.*)\.md$", re.IGNORECASE)
 PRIVATE_CATEGORY = "Private Blog"
@@ -191,7 +197,7 @@ def check_readable_dir(path):
 # --------------------------------------------------------------------------- arrays
 
 def scan_arrays(root):
-    """Return {ticker: {"D": {date: filename}, "W": {...}, "M": {...}}} plus skipped folder names."""
+    """Return {folder: {"D": {date: filename}, "W": {...}, ...}} plus skipped folder names."""
     tickers, skipped = {}, []
     with os.scandir(root) as entries:
         folders = sorted((e for e in entries if e.is_dir() and not e.name.startswith(".")),
@@ -199,7 +205,7 @@ def scan_arrays(root):
     for folder in folders:
         if folder.name.upper() in SKIPPED_ARRAY_FOLDERS:
             continue
-        frames = {"D": {}, "W": {}, "M": {}}
+        frames = {f: {} for f in data_mod.FRAMES}
         try:
             with os.scandir(folder.path) as files:
                 names = [f.name for f in files if f.is_file() and not f.name.startswith(".")]
@@ -597,19 +603,31 @@ def set_chart_reversals():
     return jsonify({"ok": True, "chartReversals": value})
 
 
-@app.get("/api/chart/<ticker>")
+def market_for(ticker):
+    """The market ID of a ticker: from the extractor config, else the catalogue when exactly one
+    market has that ticker (e.g. a folder of pictures of a market no longer subscribed)."""
+    mid = sched_mod.ticker_markets().get(ticker)
+    return mid or data_mod.market_by_ticker(SOCRATES_DB, ticker)
+
+
+def chart_symbol(ticker, market_id, overrides):
+    return charts_mod.provider_symbol(ticker, data_mod.provider_symbol(SOCRATES_DB, market_id), overrides)
+
+
+@app.get("/api/chart/<path:ticker>")
 def get_chart(ticker):
-    if not CHART_TICKER_RE.match(ticker):
+    if len(ticker) > 40:
         abort(404)
     s = load_settings()
+    market_id = market_for(ticker)
     try:
-        res = CHARTS.get(ticker, s.get(CHART_KEY, ""), s.get("chartSymbols"))
+        res = CHARTS.get(ticker, chart_symbol(ticker, market_id, s.get("chartSymbols")), s.get(CHART_KEY, ""))
     except charts_mod.NotCovered as e:
         return jsonify({"ok": False, "covered": False, "error": str(e), "ticker": ticker})
     except charts_mod.ChartError as e:
         return jsonify({"ok": False, "error": str(e), "keySet": bool(s.get(CHART_KEY)), "retryIn": e.retry_in}), 502
     last_close = res["candles"][-1]["close"] if res["candles"] else None
-    res["reversals"] = charts_mod.select_reversals(charts_mod.read_reversals(REVERSALS_DB, ticker), last_close)
+    res["reversals"] = charts_mod.select_reversals(data_mod.read_reversals(SOCRATES_DB, market_id), last_close)
     return jsonify(res)
 
 
@@ -640,31 +658,112 @@ def check_location(kind):
     return jsonify({"ok": not error, "path": path, "summary": summary, "error": error})
 
 
+def array_sources(force=False):
+    """{ticker: {"market": market ID or None, "folder": path or None, "pictures": {frame: {date: file}},
+    "stored": {frame: [dates]}}} for every ticker with arrays in the database or pictures in the
+    arrays folder. A subscribed ticker keeps its own label; other markets use the catalogue ticker."""
+    subscribed = {t: m for t, m in sched_mod.ticker_markets().items() if m}
+    by_market = {m: t for t, m in subscribed.items()}
+    out = {}
+    for market_id, ticker in data_mod.markets_with_arrays(SOCRATES_DB).items():
+        label = by_market.get(market_id, ticker)
+        out.setdefault(label, {"market": market_id, "folder": None, "pictures": {}, "stored": {}})
+    for ticker, market_id in subscribed.items():
+        out.setdefault(ticker, {"market": market_id, "folder": None, "pictures": {}, "stored": {}})
+    root = configured("arraysRoot")
+    if root:
+        by_folder = {arrayrender.file_label(t): t for t in out}
+        for folder, entry in arrays_index.get(root, force=force).items():
+            ticker = by_folder.get(folder, folder)
+            item = out.setdefault(ticker, {"market": data_mod.market_by_ticker(SOCRATES_DB, ticker),
+                                           "folder": None, "pictures": {}, "stored": {}})
+            item["folder"], item["pictures"] = entry["folder"], entry["frames"]
+    for item in out.values():
+        item["stored"] = data_mod.array_dates(SOCRATES_DB, item["market"]) if item["market"] else {}
+    return out
+
+
 @app.get("/api/arrays")
 def get_arrays():
-    root = configured("arraysRoot")
-    if not root:
-        return jsonify({"error": "not-configured"}), 409
-    data = arrays_index.get(root, force=request.args.get("refresh") == "1")
-    tickers = {t: {f: sorted(dates) for f, dates in v["frames"].items()} for t, v in data.items()}
-    return jsonify({"tickers": tickers})
+    sources = array_sources(force=request.args.get("refresh") == "1")
+    tickers, stored = {}, {}
+    for t, v in sources.items():
+        frames = {f: sorted(set(v["pictures"].get(f, {})) | set(v["stored"].get(f, []))) for f in data_mod.FRAMES}
+        if any(frames.values()):
+            tickers[t] = frames
+            stored[t] = {f: v["stored"].get(f, []) for f in data_mod.FRAMES}
+    return jsonify({"tickers": tickers, "stored": stored, "picturesFolder": bool(configured("arraysRoot"))})
 
 
-@app.get("/api/arrays/image/<ticker>/<frame>/<date>")
+DATE_RE = re.compile(r"^\d{8}$")
+
+
+def _array_args(ticker, frame, date):
+    if frame not in data_mod.FRAMES or not DATE_RE.match(date) or len(ticker) > 40:
+        abort(404)
+
+
+@app.get("/api/arrays/image/<path:ticker>/<frame>/<date>")
 def get_array_image(ticker, frame, date):
+    """A saved picture of an array (for dates without data in the database)"""
+    _array_args(ticker, frame, date)
     root = configured("arraysRoot")
     if not root:
         abort(404)
-    data = arrays_index.get(root)
-    entry = data.get(ticker)
-    name = entry and entry["frames"].get(frame, {}).get(date)
-    if not name:
-        data = arrays_index.get(root, force=True)  # the file may be newer than the last scan
-        entry = data.get(ticker)
+    folder = arrayrender.file_label(ticker)
+    for force in (False, True):  # the file may be newer than the last scan
+        entry = arrays_index.get(root, force=force).get(folder)
         name = entry and entry["frames"].get(frame, {}).get(date)
-    if not name:
+        if name:
+            return send_file(os.path.join(entry["folder"], name), max_age=0)
+    abort(404)
+
+
+def _stored_array(ticker, frame, date):
+    market_id = market_for(ticker)
+    array = market_id and data_mod.array(SOCRATES_DB, market_id, frame, date)
+    if not array:
         abort(404)
-    return send_file(os.path.join(entry["folder"], name), max_age=0)
+    return array
+
+
+@app.get("/api/arrays/view/<path:ticker>/<frame>/<date>")
+def get_array_view(ticker, frame, date):
+    """An array from the database as a page that looks like its picture (960 x 566), drawn by the
+    same builder as the saved pictures. The Arrays page shows it in a frame."""
+    _array_args(ticker, frame, date)
+    array = _stored_array(ticker, frame, date)
+    html = arrayrender.page_html(frame, array["columns"], f"{ticker} {arrayrender.FRAME_NAMES[frame]} Timing Arrays",
+                                 date[:4], "/api/arrays/font", cropped=True)
+    response = app.response_class(html, mimetype="text/html")
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
+@app.get("/api/arrays/font")
+def get_array_font():
+    return send_file(arrayrender.ASSETS / "Figtree.ttf", mimetype="font/ttf", max_age=86400)
+
+
+@app.post("/api/arrays/save")
+def save_array_picture():
+    """Save an array from the database as a picture in the ticker's folder, replacing a file of the
+    same name. The picture is drawn like the arrays extractor's --screenshots."""
+    body = require_json()
+    ticker, frame, date = str(body.get("ticker", "")), str(body.get("frame", "")), str(body.get("date", ""))
+    _array_args(ticker, frame, date)
+    root = configured("arraysRoot")
+    if not root:
+        return bad_request("Set the timing arrays folder on the Settings page first.")
+    array = _stored_array(ticker, frame, date)
+    day = datetime.strptime(date, "%Y%m%d").date()
+    path = Path(root) / arrayrender.file_label(ticker) / arrayrender.array_filename(day, frame, ticker)
+    try:
+        arrayimage.save_png(array, ticker, path)
+    except arrayimage.ImageError as e:
+        return jsonify({"ok": False, "error": str(e)}), 500
+    arrays_index.scanned_at = 0.0
+    return jsonify({"ok": True, "file": str(path)})
 
 
 @app.get("/api/blog/index")
@@ -726,15 +825,25 @@ def bad_request(message):
 @app.get("/api/extractors")
 def get_extractors():
     try:
-        res = sched_mod.extractor_settings(configured("arraysRoot"))
+        res = sched_mod.extractor_settings(configured("arraysRoot"), SOCRATES_DB)
     except ValueError as e:
         return bad_request(str(e))
     overrides = load_settings().get("chartSymbols")
     for t in res["tickers"]:
-        t["chartCovered"] = charts_mod.provider_symbol(t["symbol"], overrides) is not None
-    # Every market without chart data, so tickers being added can be marked before they are saved
-    res["chartUncovered"] = charts_mod.uncovered(charts_mod.markets(), overrides)
+        t["chartCovered"] = chart_symbol(t["symbol"], t["marketId"], overrides) is not None
     return jsonify(res)
+
+
+@app.get("/api/markets/search")
+def search_markets():
+    """Markets of the Socrates catalogue matching a ticker or name (Settings > Markets)"""
+    overrides = load_settings().get("chartSymbols")
+    subscribed = {m for m in sched_mod.ticker_markets().values() if m}
+    results = data_mod.search_markets(SOCRATES_DB, request.args.get("q", "")[:60])
+    for m in results:
+        m["chartCovered"] = chart_symbol(m["ticker"], m["marketId"], overrides) is not None
+        m["subscribed"] = m["marketId"] in subscribed
+    return jsonify({"markets": results})
 
 
 @app.post("/api/extractors/credentials")
@@ -749,12 +858,12 @@ def set_credentials():
 
 @app.post("/api/extractors/tickers")
 def save_tickers():
-    """Save the ticker changes made on the Settings page, then download the daily, weekly and
-    monthly arrays of every added ticker in one run."""
+    """Save the ticker changes made on the Settings page, then download every timeframe of every
+    added ticker in one run."""
     body = require_json()
     try:
         added, removed = sched_mod.save_tickers(body.get("add") or [], body.get("remove") or [],
-                                                configured("arraysRoot"))
+                                                configured("arraysRoot"), SOCRATES_DB)
     except ValueError as e:
         return bad_request(str(e))
     for symbol in added:

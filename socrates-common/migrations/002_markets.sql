@@ -1,7 +1,8 @@
 -- Socrates market catalogue and the Twelve Data symbol mapping (migration 2).
 -- Generated from socrates_covered_markets_deduped.xlsx and socrates-app/chart-markets.json.
--- Twelve Data symbols are mapped only for markets whose ticker is unique; the 16 tickers shared
--- by several markets are left unchecked here (no market_symbols row) to avoid a wrong symbol.
+-- Three tickers corrected against the site's market search: SK Hynix 000660, eBay EBAY, Qualcomm QCOM.
+-- Twelve Data symbols are mapped only for markets whose (original) ticker is unique; the 16 tickers
+-- shared by several markets are left unchecked here (no market_symbols row) to avoid a wrong symbol.
 
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5b5b721a7be3b20794c6dbe3', 'TRKE10T', 'Kenya BMK 10 Yr YLD (KS)', 'Bonds');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5b5b72177be3b20794c6dbb9', 'TRTZ10T', 'Tanzania BMK 10 Yr YLD', 'Bonds');
@@ -381,7 +382,7 @@ INSERT INTO markets (market_id, ticker, name, sector) VALUES ('62e29a41cd039964c
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('65b91e5bcd039994a8752808', 'UOBS', 'United Overseas Bank Ltd', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5c4171ac2bbac1517cff4bad', 'LGELEC', 'LG Electronics Inc.', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5c4171ab2bbac1517cff4bac', 'SAMSUN', 'Samsung Electronics Co.', 'Stocks');
-INSERT INTO markets (market_id, ticker, name, sector) VALUES ('6a554db4cb66c0a39dfd002a', 'KRX: 000660', 'SK Hynix Inc', 'Stocks');
+INSERT INTO markets (market_id, ticker, name, sector) VALUES ('6a554db4cb66c0a39dfd002a', '000660', 'SK Hynix Inc', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5e345ffd54e8982170f15fbf', 'EBS', 'Erste Group Bank', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('652d1548cd039963a0c18e44', 'ALAGR.PA', 'Agrogeneration SA', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('646e518dcd03995ef4fa709a', 'AIR.PA', 'Airbus', 'Stocks');
@@ -643,7 +644,7 @@ INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5653923dc7eb6e355
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('662e7304b91c24bcd19d91c2', 'DASH', 'Doordash', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('662e7009105c6fa81dda40ff', 'DKNG', 'Draftkings', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('6227aa31cd03993bec015ec3', 'DBX', 'Dropbox', 'Stocks');
-INSERT INTO markets (market_id, ticker, name, sector) VALUES ('56539232c7eb6e355878bf12', 'NASDAQ', 'Ebay', 'Stocks');
+INSERT INTO markets (market_id, ticker, name, sector) VALUES ('56539232c7eb6e355878bf12', 'EBAY', 'Ebay', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('683ef270cd4561e6b80a9d5d', 'EC', 'Ecopetrol', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5c41719f2bbac1517cff4b57', 'ELV', 'Elevance Health Inc', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5c4171a22bbac1517cff4b6b', 'LLY', 'Eli Lily and Co.', 'Stocks');
@@ -804,7 +805,7 @@ INSERT INTO markets (market_id, ticker, name, sector) VALUES ('600ee73d54e898477
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('640f0276cd039962748fc0c8', 'PNC', 'PNC Financial Services Group Inc', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('56539231c7eb6e355878bef0', 'PG', 'Proctor & Gamble', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('65819a59cd03995acc3be86c', 'QFIN', 'Qifu Technology Inc', 'Stocks');
-INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5c4171a62bbac1517cff4b85', 'QCOMM', 'Qualcomm', 'Stocks');
+INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5c4171a62bbac1517cff4b85', 'QCOM', 'Qualcomm', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('679a9627102e80375b49e0ea', 'QS', 'Quantumscape', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5c4171a62bbac1517cff4b86', 'RTX', 'Raytheon', 'Stocks');
 INSERT INTO markets (market_id, ticker, name, sector) VALUES ('5f2b706954e898307c82f402', 'REGN', 'Regeneron Pharmaceuticals', 'Stocks');

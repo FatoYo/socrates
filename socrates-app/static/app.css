@@ -194,6 +194,12 @@ kbd {
 .frame img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; cursor: zoom-in; }
 .frame .frame-msg { position: absolute; color: var(--muted); padding: 10px; text-align: center; }
 .frame.loading img { opacity: .55; }
+/* An array from the database: a page of the picture's size (960 x 566), scaled to the frame */
+.frame .array-view { position: absolute; top: 0; left: 0; width: 960px; height: 566px; border: 0; transform-origin: 0 0; pointer-events: none; }
+.frame.loading .array-view { opacity: .55; }
+.caption .save-status { flex: 1; text-align: center; }
+.caption .save-status.ok { color: var(--ok); }
+.caption .save-status.err { color: var(--danger); }
 /* The chart column is as tall as the array column, with the chart at the bottom so both frames end level */
 .columns.with-chart { align-items: stretch; }
 .columns.with-chart > .chart-col { display: flex; flex-direction: column; }
@@ -360,11 +366,11 @@ kbd {
 .form-grid > label { color: var(--muted); font-size: 13px; }
 .form-grid .form-sub { grid-column: 1 / -1; font-weight: 600; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .form-grid input[type=text], .form-grid input[type=email], .form-grid input[type=password], .form-grid input[type=time],
-.form-grid input[type=number], .tickers input, .log-filters input, .log-filters select {
+.form-grid input[type=number], .tickers input, .market-search, .log-filters input, .log-filters select {
   padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
   font: inherit; outline: none; min-width: 0;
 }
-.form-grid input:focus, .tickers input:focus, .log-filters input:focus, .log-filters select:focus { border-color: var(--accent); }
+.form-grid input:focus, .tickers input:focus, .market-search:focus, .log-filters input:focus, .log-filters select:focus { border-color: var(--accent); }
 .form-grid input[type=email], .form-grid input[type=password] { width: 100%; max-width: 380px; }
 .form-grid input.tz { width: 240px; }
 .form-grid input.num { width: 80px; }
@@ -379,12 +385,22 @@ kbd {
 .tickers td.url { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tickers td.url a { color: var(--accent); text-decoration: none; }
 .tickers td.path { font: 12px ui-monospace, Menlo, monospace; color: var(--muted); word-break: break-all; }
-.tickers .add-row td { padding-top: 10px; padding-bottom: 10px; vertical-align: middle; background: var(--panel-2); }
-.tickers .add-row input { width: 100%; }
-.tickers .add-row .symbol-input { text-transform: uppercase; width: 90px; }
 .tickers tr.pending-remove td.sym, .tickers tr.pending-remove td.url, .tickers tr.pending-remove td.path { text-decoration: line-through; opacity: .55; }
 .tickers tr.pending-add { background: var(--accent-soft); }
 .tickers .tag-new { margin-left: 6px; font-size: 10.5px; font-weight: 700; color: var(--accent); text-transform: uppercase; }
+.tickers td.market { color: var(--text); }
+.market-add { margin: 4px 0 12px; }
+.market-picker { position: relative; }
+.market-picker .market-search { width: 100%; }
+.market-results { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); max-height: 320px; overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+.market-result { display: grid; grid-template-columns: 110px 1fr auto; gap: 10px; align-items: baseline; width: 100%;
+  padding: 7px 10px; border: 0; background: none; color: var(--text); text-align: left; cursor: pointer; font: inherit; font-size: 13px; }
+.market-result .sym { font-weight: 600; }
+.market-result .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.market-result.active, .market-result:hover { background: var(--accent-soft); }
+.market-result.taken { opacity: .5; cursor: not-allowed; }
+.market-none { padding: 8px 10px; }
 /* Save buttons sit at the right edge of their card, in line with Validate & save */
 .card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .jobs td.job { font-weight: 600; white-space: nowrap; }

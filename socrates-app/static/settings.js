@@ -1,6 +1,6 @@
 'use strict';
 
-const FRAME_LABEL = { D: 'Daily', W: 'Weekly', M: 'Monthly' };
+const FRAME_LABEL = { D: 'Daily', W: 'Weekly', M: 'Monthly', Q: 'Quarterly', Y: 'Yearly' };
 const STATUS_LABEL = {
   success: 'Success', outdated: 'Outdated', failed: 'Failed', timeout: 'Timed out', running: 'Running', interrupted: 'Interrupted',
 };
@@ -51,8 +51,10 @@ const Settings = {
         'Without Docker, enter a local folder (e.g. /Users/username/SOC) or a connected network share, ' +
         'by its mounted path (e.g. /Volumes/Share/SOC) or its address (e.g. smb://nas.local/Share/SOC).'),
       this.card('arrays', 'Timing arrays folder',
-        'The root folder with one subfolder per ticker (for example <code>AEM</code>, <code>BTC</code>, <code>DIA</code>) ' +
-        'holding array images.',
+        'Optional. The root folder for array pictures, with one subfolder per ticker (for example <code>AEM</code>, ' +
+        '<code>BTC</code>, <code>DIA</code>). The arrays themselves are kept in the database; pictures are saved ' +
+        'here with Save array, or by every run when Settings › Routines saves pictures. Pictures already in ' +
+        'the folder show on the Arrays page for dates the database has no data for.',
         '/archive/arrays', s.arraysRoot),
       this.card('blog', 'Blog archive folder',
         'The root folder with one subfolder per year (<code>2009</code>, <code>2010</code>, …) holding the ' +
@@ -166,7 +168,8 @@ const Settings = {
 
   /** Which reversals the chart on the Arrays page draws. Each box is saved when it is clicked. */
   chartReversalsCard() {
-    const st = { shown: true, weekly: true, monthly: true, weeklyCount: 3, monthlyCount: 3, ...(App.settings.chartReversals || {}) };
+    const st = { shown: true, weekly: true, monthly: true, quarterly: true, yearly: true,
+      weeklyCount: 3, monthlyCount: 3, quarterlyCount: 1, yearlyCount: 1, ...(App.settings.chartReversals || {}) };
     const status = h('div', { class: 'status' });
     const send = async (key, value, undo) => {
       this.setStatus(status, 'busy', 'Saving…');
@@ -208,7 +211,9 @@ const Settings = {
       h('div', { class: 'form-grid' },
         row('Show by default', box('shown'), 'Press R on the Arrays page to show or hide them'),
         row('Weekly reversals', box('weekly'), count('weeklyCount')),
-        row('Monthly reversals', box('monthly'), count('monthlyCount'))),
+        row('Monthly reversals', box('monthly'), count('monthlyCount')),
+        row('Quarterly reversals', box('quarterly'), count('quarterlyCount')),
+        row('Yearly reversals', box('yearly'), count('yearlyCount'))),
       status);
   },
 
@@ -266,11 +271,74 @@ const Settings = {
       status);
   },
 
-  /* Ticker changes are collected here and written to the config only on Save:
-     { add: [{ symbol, url }], remove: Set(symbol) } */
+  /* Market changes are collected here and written to the config only on Save:
+     { add: [{ marketId, ticker, name, sector, chartCovered }], remove: Set(ticker) } */
   pendingTickers() {
     if (!this.tickerEdits) this.tickerEdits = { add: [], remove: new Set() };
     return this.tickerEdits;
+  },
+
+  /** The market search: matches ticker or name as you type (Settings > Markets). */
+  marketSearch(onPick) {
+    const input = h('input', { type: 'search', placeholder: 'Search the Socrates markets by ticker or name, e.g. DIA or dow jones',
+      spellcheck: 'false', autocomplete: 'off', class: 'market-search' });
+    const list = h('div', { class: 'market-results' });
+    list.hidden = true;
+    let results = [], active = -1, timer = null, asked = '';
+    const pick = (m) => { input.value = ''; list.hidden = true; results = []; onPick(m); };
+    const paint = () => {
+      fill(list, results.length ? results.map((m, i) => h('button', {
+        type: 'button', class: 'market-result' + (i === active ? ' active' : '') + (m.taken ? ' taken' : ''),
+        title: m.taken || '', onmousedown: (e) => { e.preventDefault(); if (!m.taken) pick(m); },
+      }, h('span', { class: 'sym' }, m.ticker),
+         h('span', { class: 'name' }, m.name || ''),
+         h('span', { class: 'meta' }, m.sector || '', m.chartCovered ? '' : ' · no chart data', m.taken ? ' · ' + m.taken : '')))
+        : h('div', { class: 'hint market-none' }, `No market matches "${input.value.trim()}".`));
+      list.hidden = !input.value.trim();
+    };
+    const search = async () => {
+      const q = input.value.trim();
+      if (!q) { results = []; list.hidden = true; return; }
+      asked = q;
+      try {
+        const r = await api('/api/markets/search?q=' + encodeURIComponent(q));
+        if (asked !== q) return;  // a newer search is on its way
+        results = r.markets.map((m) => ({ ...m, taken: this.marketTaken(m) }));
+        active = results.findIndex((m) => !m.taken);
+        paint();
+      } catch { /* keep the last results */ }
+    };
+    input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 120); });
+    input.addEventListener('blur', () => { list.hidden = true; });
+    input.addEventListener('focus', () => { if (results.length) list.hidden = false; });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!results.length) return;
+        const dir = e.key === 'ArrowDown' ? 1 : -1;
+        for (let i = 0, n = active; i < results.length; i++) {
+          n = (n + dir + results.length) % results.length;
+          if (!results[n].taken) { active = n; break; }
+        }
+        paint();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (results[active] && !results[active].taken) pick(results[active]);
+      } else if (e.key === 'Escape') {
+        list.hidden = true;
+      }
+    });
+    return h('div', { class: 'market-picker' }, input, list);
+  },
+
+  /** Why a market can't be added, or '' when it can. */
+  marketTaken(m) {
+    const edits = this.pendingTickers();
+    const current = this.ext.tickers.filter((t) => !edits.remove.has(t.symbol));
+    if (current.some((t) => t.marketId === m.marketId) || edits.add.some((t) => t.marketId === m.marketId)) return 'Already subscribed';
+    // Another subscribed market with the same ticker (e.g. CL: crude oil futures and Colgate-Palmolive)
+    const other = current.find((t) => t.symbol === m.ticker) || edits.add.find((t) => t.ticker === m.ticker);
+    return other ? (other.marketId && other.marketId !== m.marketId ? 'Ticker in use' : 'Already subscribed') : '';
   },
 
   renderTickers(message) {
@@ -278,34 +346,27 @@ const Settings = {
     const root = App.settings.arraysRoot;
     const edits = this.pendingTickers();
     const status = h('div', { class: 'status' });
-    const symbol = h('input', { type: 'text', placeholder: 'TQQQ', class: 'symbol-input', spellcheck: 'false', autocomplete: 'off' });
-    const url = h('input', { type: 'url', placeholder: 'https://standard.socratesplatform.com/MarketLanding/Analysis/?analysisId=…', spellcheck: 'false' });
-    symbol.addEventListener('input', () => { symbol.value = symbol.value.toUpperCase(); });
     const changes = edits.add.length + edits.remove.size;
 
-    const add = () => {
-      const s = symbol.value.trim().toUpperCase(), u = url.value.trim();
-      const taken = x.tickers.some((t) => t.symbol === s && !edits.remove.has(s)) || edits.add.some((t) => t.symbol === s);
-      let error = null;
-      if (!/^[A-Z0-9]{1,16}$/.test(s)) error = 'A ticker symbol uses only letters and digits, e.g. TQQQ.';
-      else if (!u.startsWith('https://standard.socratesplatform.com/')) error = 'The URL must be a Socrates Platform page starting with https://standard.socratesplatform.com/';
-      else if (taken) error = `${s} is already in the list.`;
-      if (error) { this.setStatus(status, 'err', '✕ ' + error); return; }
-      if (edits.remove.has(s)) edits.remove.delete(s);  // re-adding a ticker marked for removal
-      edits.add.push({ symbol: s, url: u });
+    const add = (m) => {
+      const taken = this.marketTaken(m);
+      if (taken) { this.setStatus(status, 'err', `✕ ${m.ticker}: ${taken}`); return; }
+      edits.remove.delete(m.ticker);
+      edits.add.push(m);
       this.renderTickers();
-      $('.tickers .symbol-input').focus();
+      const search = $('.tickers .market-search');
+      if (search) search.focus();
     };
     const save = async () => {
       saveBtn.disabled = true;
       this.setStatus(status, 'busy', 'Saving…');
       try {
-        const r = await postJSON('/api/extractors/tickers', { add: edits.add, remove: [...edits.remove] });
+        const r = await postJSON('/api/extractors/tickers', { add: edits.add.map((t) => ({ marketId: t.marketId })), remove: [...edits.remove] });
         this.tickerEdits = null;
         await this.loadExtractors();
         const parts = [];
-        if (r.added.length) parts.push(`Downloading the daily, weekly and monthly arrays and reversals of ${r.added.join(', ')} now.`);
-        if (r.removed.length) parts.push(`Removed ${r.removed.join(', ')}. Their folders and arrays were kept.`);
+        if (r.added.length) parts.push(`Downloading every timeframe's arrays and reversals of ${r.added.join(', ')} now.`);
+        if (r.removed.length) parts.push(`Removed ${r.removed.join(', ')}. Their arrays, reversals and pictures were kept.`);
         this.setStatus(this.tickerStatus, 'ok', '✓ Saved. ' + parts.join(' '));
         this.refreshJobs();
       } catch (e) {
@@ -318,33 +379,31 @@ const Settings = {
       edits.remove.has(s) ? edits.remove.delete(s) : edits.remove.add(s);
       this.renderTickers();
     };
-    const dropAdded = (s) => {
-      edits.add = edits.add.filter((t) => t.symbol !== s);
+    const dropAdded = (id) => {
+      edits.add = edits.add.filter((t) => t.marketId !== id);
       this.renderTickers();
     };
-    const addBtn = h('button', { class: 'btn', onclick: add, disabled: !root }, 'Add ticker');
     const saveBtn = h('button', { class: 'btn primary', onclick: save, disabled: !changes }, 'Save');
-    for (const input of [symbol, url]) input.addEventListener('keydown', (e) => { if (e.key === 'Enter') add(); });
-
-    const link = (u) => h('a', { href: u, target: '_blank', rel: 'noopener noreferrer', title: u },
-      u.replace(/^https:\/\/standard\.socratesplatform\.com/, ''));
-    const all = [...x.tickers.map((t) => ({ ...t, pending: false })), ...edits.add.map((t) => ({ ...t, pending: true }))]
+    const folderOf = (ticker) => (root ? `${root}/${ticker.replace(/[\\/:*?"<>|]/g, '-').trim()}` : '');
+    const all = [...x.tickers.map((t) => ({ ...t, pending: false })),
+                 ...edits.add.map((t) => ({ symbol: t.ticker, marketId: t.marketId, name: t.name, sector: t.sector,
+                                            chartCovered: t.chartCovered, pending: true }))]
       .sort((a, b) => a.symbol.localeCompare(b.symbol));
-    const uncovered = new Set(x.chartUncovered || []);
-    const noChart = (t) => (t.pending ? uncovered.has(t.symbol) : t.chartCovered === false)
-      ? h('span', { class: 'no-chart', title: 'Market data is not available for the charts' }, '⚠') : null;
+    const noChart = (t) => (t.chartCovered === false
+      ? h('span', { class: 'no-chart', title: 'Market data is not available for the charts' }, '⚠') : null);
+    const market = (t) => h('td', { class: 'market' }, t.name || '', t.sector ? h('span', { class: 'hint' }, ` · ${t.sector}`) : null);
     const rows = all.map((t) => {
       if (t.pending) {
         return h('tr', { class: 'pending-add' },
           h('td', { class: 'sym' }, t.symbol, noChart(t), h('span', { class: 'tag-new' }, 'new')),
-          h('td', { class: 'url' }, link(t.url)),
-          h('td', { class: 'path' }, root ? `${root}/${t.symbol}` : ''),
-          h('td', null, h('button', { class: 'btn small', onclick: () => dropAdded(t.symbol) }, 'Remove')));
+          market(t),
+          h('td', { class: 'path' }, folderOf(t.symbol)),
+          h('td', null, h('button', { class: 'btn small', onclick: () => dropAdded(t.marketId) }, 'Remove')));
       }
       const removed = edits.remove.has(t.symbol);
       return h('tr', { class: removed ? 'pending-remove' : '' },
         h('td', { class: 'sym' }, t.symbol, noChart(t)),
-        h('td', { class: 'url' }, link(t.url)),
+        market(t),
         h('td', { class: 'path' }, t.folder, t.folder && !t.folderExists ? h('span', { class: 'warn' }, ' (missing)') : null),
         h('td', null, h('button', { class: 'btn small', onclick: () => toggleRemove(t.symbol) }, removed ? 'Undo' : 'Remove')));
     });
@@ -352,21 +411,19 @@ const Settings = {
     if (message) this.setStatus(status, message[0], message[1]);
     else if (changes) {
       this.setStatus(status, 'busy', `${changes} unsaved change${changes === 1 ? '' : 's'}. Press Save to apply ` +
-        (edits.add.length ? 'and download the arrays and reversals of the new tickers.' : 'them.'));
+        (edits.add.length ? 'and download the arrays and reversals of the new markets.' : 'them.'));
     }
     fill(this.tickersEl,
       h('h2', null, `Market subscriptions (${x.tickers.length})`),
       h('p', { class: 'desc' }, 'The arrays and reversals of the markets you subscribe to are downloaded automatically.'),
       h('p', { class: 'desc' },
-        'Removing a ticker stops its arrays and reversals from being downloaded. ' +
-        'Its folder, arrays and saved reversals are kept, and the arrays stay visible on the Arrays page.'),
-      root ? null : h('div', { class: 'status err' }, 'Set the timing arrays folder on the ',
-        h('a', { href: '#/settings/archive' }, 'Archive'), ' page first.'),
+        'Removing a market stops its arrays and reversals from being downloaded. ' +
+        'Its saved arrays, reversals and pictures are kept and stay visible on the Arrays page.'),
+      h('div', { class: 'market-add' }, this.marketSearch(add)),
       h('div', { class: 'table-wrap' }, h('table', { class: 'tickers' },
         h('thead', null,
-          h('tr', null, h('th', null, 'Ticker'), h('th', null, 'Socrates page'), h('th', null, 'Saved to'), h('th')),
-          h('tr', { class: 'add-row' }, h('td', null, symbol), h('td', { colspan: 2 }, url), h('td', null, addBtn))),
-        h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 4, class: 'hint' }, 'No tickers yet.'))))),
+          h('tr', null, h('th', null, 'Ticker'), h('th', null, 'Market'), h('th', null, 'Pictures saved to'), h('th'))),
+        h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: 4, class: 'hint' }, 'No markets yet.'))))),
       h('div', { class: 'card-actions' },
         changes ? h('button', { class: 'btn', onclick: discard }, 'Discard changes') : null, saveBtn),
       status);
@@ -428,6 +485,8 @@ const Settings = {
         row('Retry after', num('arraysRetryHours', { min: 0.25, max: 24, step: 0.25 }), 'hours',
           h('span', { class: 'hint' }, 'Failed only')),
         row('Attempts per day', num('arraysMaxAttempts', { min: 1, max: 10, step: 1 })),
+        row('Save array pictures', check('arraysScreenshots'),
+          h('span', { class: 'hint' }, 'Requires the timing arrays folder')),
         h('div', { class: 'form-sub' }, 'Public blog (pages 1–2, no login)'),
         row('Enabled', check('publicEnabled')),
         row('Check every', num('publicEveryHours', { min: 1, max: 168, step: 1 }), 'hours'),
@@ -493,7 +552,7 @@ const Settings = {
     }
     if (!this.runFrames) this.runFrames = new Set(['D']);
     return h('div', { class: 'run-now' },
-      ['D', 'W', 'M'].map((f) => {
+      ['D', 'W', 'M', 'Q', 'Y'].map((f) => {
         const box = h('input', { type: 'checkbox', title: FRAME_LABEL[f] });
         box.checked = this.runFrames.has(f);
         box.addEventListener('change', () => { box.checked ? this.runFrames.add(f) : this.runFrames.delete(f); });

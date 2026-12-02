@@ -13,11 +13,11 @@ This application consists of three components:
 
 ## Features
 
-- Browse timing arrays by ticker and by Daily, Weekly or Monthly time frame
+- Browse timing arrays by ticker and by Daily, Weekly, Monthly, Quarterly or Yearly time frame, drawn from the database
 - Calendar that only lets you pick dates that have an array
 - Second array column for side-by-side comparison, with date syncing between the columns
 - Daily candle chart of the array's ticker instead of the second array (needs a free Twelve Data API key)
-- Weekly and monthly reversals drawn on the chart as horizontal rays
+- Weekly, monthly, quarterly and yearly reversals drawn on the chart as horizontal rays
 - Scheduled downloads of the arrays, reversals and blog, with retries and a Logs page
 - Keyboard shortcuts and fuzzy ticker search (`Option` + `S`)
 - Browse the blog by year, month, day, public/private and category
@@ -117,7 +117,7 @@ Open **Settings** from the menu and enter the two root folders. A folder is chec
 
 | Setting | Expected contents | Example |
 |---------|-------------------|---------|
-| Timing arrays folder | One subfolder per ticker (`AEM`, `BTC`, `DIA`, ...) with images named `YYYYMMDD <D\|W\|M> <TICKER>.png` (or `.jpg` / `.jpeg`) | `/Users/you/Library/CloudStorage/WorkDocsDrive-Documents/Personal/SOC` |
+| Timing arrays folder (optional) | Where array pictures are saved and read: one subfolder per ticker (`AEM`, `BTC`, `DIA`, ...) with images named `YYYYMMDD <D\|W\|M\|Q\|Y> <TICKER>.png` (or `.jpg` / `.jpeg`). The arrays themselves are in the database; pictures show for dates the database has no data for | `/Users/you/Library/CloudStorage/WorkDocsDrive-Documents/Personal/SOC` |
 | Blog archive folder | One subfolder per year (`2009`, `2010`, ...) with the `.md` posts written by ae-blog | `/Users/you/Documents/Armstrong Economics Blog` |
 
 **Ignored content:**
@@ -137,21 +137,21 @@ The **Archive**, **Markets** and **Routines** pages set up the extractors that c
 
 **Socrates Platform account.** One e-mail and password, written to both `../socrates-arrays-extractor/config.json` and `../ae-blog/config.json`. After saving, the password is never sent back to the browser. Leave the field empty to keep the current one. Both `config.json` files are git-ignored.
 
-**Twelve Data API key** (Charts page). Needed for the chart on the Arrays page; a free account at [twelvedata.com](https://twelvedata.com/pricing) is enough. It is saved as `twelveDataApiKey` in `settings.json`, where it can also be entered by hand, and is never sent back to the browser. `chart-markets.json` maps every Socrates Platform market to its Twelve Data symbol; about half (US stocks and ETFs, currencies, crypto, gold) have daily prices on the free plan. Markets without them are marked with ⚠ on the Markets page and show no chart. Other names can be mapped with `"chartSymbols": {"TICKER": "SYMBOL"}` in `settings.json`.
+**Twelve Data API key** (Charts page). Needed for the chart on the Arrays page; a free account at [twelvedata.com](https://twelvedata.com/pricing) is enough. It is saved as `twelveDataApiKey` in `settings.json`, where it can also be entered by hand, and is never sent back to the browser. The Socrates database maps every Socrates Platform market to its Twelve Data symbol (table `market_symbols`); about half (US stocks and ETFs, currencies, crypto, gold) have daily prices on the free plan. Markets without them are marked with ⚠ on the Markets page and show no chart. Other names can be mapped with `"chartSymbols": {"TICKER": "SYMBOL"}` in `settings.json`.
 
-**Reversals on the chart** (Charts page). The weekly and monthly reversals are drawn as horizontal rays: the top active bullish, active bearish and elected ones per timeframe (1–5, default 3), Major ones first. Bullish green, bearish red, elected grey; monthly rays are thicker; Major solid, others dashed. Choose whether they show by default and which timeframes are drawn.
+**Reversals on the chart** (Charts page). The weekly, monthly, quarterly and yearly reversals are drawn as horizontal rays: the top active bullish, active bearish and elected ones per timeframe (1–5; default 3 for weekly and monthly, 1 for quarterly and yearly), Major ones first. Weekly and monthly: bullish green, bearish red; quarterly yellow and yearly orange in both directions; elected grey. Weekly rays are 2 px, the others 3 px; Major solid, others dashed. The legend lists the timeframes on the chart. Choose whether they show by default and which timeframes are drawn.
 
-**Market subscriptions** (Markets page). Sorted alphabetically, with the row for adding one at the top. The tickers the arrays extractor downloads. To add one, enter the symbol and the address of its Socrates Platform page (open the instrument on the site and copy the URL, e.g. `https://standard.socratesplatform.com/MarketLanding/Analysis/?analysisId=…`). Arrays are saved to `<timing arrays folder>/<TICKER>`, and that folder is created when the ticker is added. **Add ticker** and **Remove** only mark the changes in the table (new rows are highlighted, removed rows are struck through and can be undone). **Save** writes them to the config and then downloads the daily, weekly and monthly arrays and reversals of all added tickers in one run, so the current week's and month's arrays aren't missing until the next weekly or monthly run. That run waits if another job is running, and its failures are retried like a scheduled run. **Discard changes** drops unsaved changes, and so does leaving the Settings page. Removing a ticker keeps its folder and arrays.
+**Market subscriptions** (Markets page). The markets the arrays extractor downloads, sorted by ticker, with their name and sector. To add one, type part of its ticker or name in the search box (e.g. `dia` or `dow jones`) and pick it with the mouse or `↑` / `↓` and `Enter`; the list covers every Socrates Platform market, and markets already subscribed (or whose ticker is already used by a subscribed market) can't be picked. With the timing arrays folder set, pictures go to `<timing arrays folder>/<TICKER>`, created when the market is added. **Remove** only marks the change (new rows are highlighted, removed rows are struck through and can be undone). **Save** writes the changes to the config and then downloads every timeframe's arrays and reversals of the added markets in one run. That run waits if another job is running, and its failures are retried like a scheduled run. **Discard changes** drops unsaved changes, and so does leaving the Settings page. Removing a market keeps its arrays, reversals and pictures.
 
 **Automatic downloads** (Routines page, saved with **Save routines**). While the app is running, it starts the extractors in the background, one job at a time:
 
 | Job | When | Command |
 |-----|------|---------|
-| Timing arrays & reversals | Daily at the first run time (a random minute between 05:00 and 05:59, picked on the first start) | Tue–Fri `-d`, Saturday `-dw`, Sunday and Monday nothing. The 1st of the month adds `-m` (alone on a Sunday or Monday). Always with `--reversals` |
+| Timing arrays & reversals | Daily at the first run time (a random minute between 05:00 and 05:59, picked on the first start) | Tue–Fri `-d`, Saturday `-dw`, Sunday and Monday nothing. The 1st of the month adds `-m` (alone on a Sunday or Monday), the 1st of a quarter `-q` and 1 January `-y`. Arrays and reversals both, with `--screenshots` when pictures are saved |
 | Public blog | Every N hours from the first run time (default 12) | `ae-blog.sh 1-2 --public` (no login) |
 | Private blog | Every N hours from the first run time (default 12) | `ae-blog.sh 1 --private` (one login) |
 
-The reversals are saved in `reversals.sqlite` next to the arrays extractor's `config.json` (in Docker, the data folder). All jobs run with `--log-level debug`. If the arrays run fails, some arrays are outdated or some reversals fail, only those arrays and their reversals are downloaded again after **Retry after** hours (default 1), in one call with one login. **Attempts per day** (default 3) counts the first run too. A run is stopped after 60 minutes (arrays) or 20 minutes (blog).
+The arrays and reversals are saved in `socrates.sqlite` next to the arrays extractor's `config.json` (in Docker, the data folder). The schedule adds Quarterly on 1 January, April, July and October and Yearly on 1 January, like Monthly on the 1st. **Save array pictures** (off by default) also saves every array as a PNG in its ticker's folder; it needs the timing arrays folder. All jobs run with `--log-level debug`. If the arrays run fails, some arrays are outdated or some reversals fail, only those arrays and their reversals are downloaded again after **Retry after** hours (default 1), in one call with one login. **Attempts per day** (default 3) counts the first run too. A run is stopped after 60 minutes (arrays) or 20 minutes (blog).
 
 The first run time is picked at random between 05:00 and 05:59 the first time the app starts, so installs in the same time zone don't all log in to the Socrates Platform at the same minute. It is saved in `settings.json` and stays the same after restarts.
 
@@ -159,15 +159,15 @@ The time zone, first run time, intervals, retries, log retention and on/off swit
 
 **Jobs table.** Shows the last and next run of each job. The **Run now** controls are only for running a job by hand with your own choice and don't change the automatic downloads:
 
-- Timing arrays & reversals: tick Daily, Weekly and/or Monthly (only Daily is ticked by default).
+- Timing arrays & reversals: tick Daily, Weekly, Monthly, Quarterly and/or Yearly (only Daily is ticked by default).
 - Public and private blog: the list pages to check, e.g. `1`, `1-3` or `1,3,5` (default `1`).
 
-**Download now.** The Arrays page and the Blog page each have a **⬇ Download now** button that runs their jobs right away, the same way the schedule does:
+**Update source data / Download now.** The Arrays page has a **⬇ Update source data** button and the Blog page a **⬇ Download now** button. Each runs its page's jobs right away, the same way the schedule does:
 
 - Arrays page: today's scheduled arrays and reversals (e.g. Daily + Weekly on a Saturday). On a Sunday or Monday, when nothing is scheduled, it downloads the Daily array.
 - Blog page: the public blog (pages 1-2) and then the private blog (page 1).
 
-The button shows "Downloading…" while the jobs run. Next to it is the result of the newest run, retries and scheduled runs included, which updates when the next run finishes.
+The button shows "Updating…" or "Downloading…" while the jobs run. Below it, a problem with the newest run (outdated arrays or a failure, retries and scheduled runs included) is shown with a link to its log. The note disappears once a later run succeeds, for example a retry; a successful run shows no note.
 
 A run that was due while the app was stopped runs once when it starts again. The very first start, and saving a new schedule, wait for the next scheduled time instead of running at once.
 
@@ -176,7 +176,7 @@ The app must run as a single process (it does with `./socrates.sh`), otherwise e
 **Terminal output.** The terminal the app runs in shows one line when a job starts and one when it finishes, plus the retry plan if arrays or reversals failed:
 
 ```
-[2026-11-17 05:42:00] Job: Timing arrays & reversals started, scheduled run (attempt 1 of 3): socrates-arrays.sh -d --reversals --log-level debug
+[2026-11-17 05:42:00] Job: Timing arrays & reversals started, scheduled run (attempt 1 of 3): socrates-arrays.sh -d --log-level debug
 [2026-11-17 05:45:10] Job: Timing arrays & reversals failed: Extraction finished with errors: 22 of 23 file(s) created, 22 of 23 reversal table(s) saved, failed: UCO D, reversals failed: UCO D
 [2026-11-17 05:45:10] Job: Timing arrays & reversals: Retrying 1 array(s) and reversals at 06:45 (attempt 2 of 3): UCO D
 ```
@@ -196,12 +196,14 @@ Every run's output is saved as it arrives to `logs/<job>/<YYYY-MM-DD_HHMMSS>.log
 
 ## Arrays Page
 
-- Click a ticker, then **Daily**, **Weekly** or **Monthly**. Changing the ticker or time frame keeps the date you were looking at, or the nearest one. **Latest** jumps to the newest array.
+- Click a ticker, then **Daily**, **Weekly**, **Monthly**, **Quarterly** or **Yearly**. Changing the ticker or time frame keeps the date you were looking at, or the nearest one. **Latest** jumps to the newest array. A time frame is greyed out when the market has none (many markets have no yearly array).
+- Arrays from the database are drawn as HTML, the same way as their saved pictures (the site's font, ProximaNova, is replaced by the free [Figtree](https://github.com/erikdkennedy/figtree), OFL). Dates without data in the database show the saved picture.
+- **Save array** in an array's card saves it as a PNG in its ticker's folder (`YYYYMMDD F TICKER.png`), replacing a file of the same name. It is drawn with headless Chrome from the database, with no Socrates login, and needs the timing arrays folder.
 - Click the date button to open a calendar. Only dates that have an array can be clicked, the others are greyed out.
 - **+ Add second array for comparison** adds a second column with its own filters. It starts as a copy of the first column. The columns sit side by side on wide screens and stack on narrow ones.
 - **+ Add chart** shows the daily candles of the first column's ticker in the second column instead (500 candles, about two years, are loaded; the last 100 are in view, scroll or zoom for the rest), and follows it when you change the ticker. The candles come from Twelve Data and are kept while the chart stays open; close and reopen it to load newer ones. A ticker costs one request the first time it is shown after the chart is opened, and none outside market hours once that day's candles are saved in `prices.sqlite`. The chart uses [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts) (Apache-2.0), bundled in `static/vendor`.
-- The array frame keeps the 960×566 ratio. Images are never enlarged, and larger images are shrunk to fit. Click an image to open it at full size.
-- **↻ Refresh** rescans the folder for new arrays. The app also rescans by itself every 20 seconds while in use.
+- The array frame keeps the 960×566 ratio. A saved picture is never enlarged; click it to open it at full size.
+- **↻ Refresh** looks for new arrays in the database and the pictures folder. The folder is also rescanned by itself every 20 seconds while in use.
 
 ### Keyboard Shortcuts
 
@@ -209,7 +211,7 @@ Every run's output is saved as it arrives to `logs/<job>/<YYYY-MM-DD_HHMMSS>.log
 |------|--------|
 | `Shift` + `←` / `→` | Focus the first / second column (the focused column has a blue outline) |
 | `Option` + `S` | Ticker search for the focused column (type, `Enter` to open, `Esc` to close) |
-| `D`, `W`, `M` | Daily, Weekly, Monthly |
+| `D`, `W`, `M`, `Q`, `Y` | Daily, Weekly, Monthly, Quarterly, Yearly |
 | `←` / `→` | Older / newer array in the current time frame |
 | `↑` / `↓` | Previous / next ticker in alphabetical order (wraps around). The time frame is kept and the array nearest to the current date opens |
 | `H` | With the chart shown: mark the array's date on the chart with a dashed blue line, or hide it. The line follows the array when you change the date or ticker |
@@ -244,16 +246,16 @@ If the other column has no array in that period, it stays where it is. Picking a
 |------|-------------|
 | `settings.json` | Saved folder locations and the Twelve Data API key (created on first save, readable by your user only, not committed to git) |
 | `prices.sqlite` | Daily candles cached for the chart; can be deleted, it is filled again (not committed to git) |
-| `../socrates-arrays-extractor/reversals.sqlite` | The reversals of every ticker, one table each, written by the arrays download (not committed to git) |
+| `../socrates-arrays-extractor/socrates.sqlite` | The Socrates database: the market catalogue and Twelve Data symbols (from `../socrates-common/migrations`, applied on start), and the arrays and reversals written by the arrays download (not committed to git) |
 | `.cache/blog-index.json` | Blog index cache, so only new or changed posts are read on later starts (not committed to git) |
 | `venv/` | Virtual environment created by `socrates.sh` (not committed to git) |
 | `logs/` | Output of every automatic and manual download (not committed to git) |
 | `.state/scheduler.json` | Last and next run of each job and pending retries, so a restart keeps the schedule (not committed to git) |
 | `../socrates-arrays-extractor/config.json`, `../ae-blog/config.json` | Socrates login and tickers, edited on the Settings page (not committed to git) |
 
-In Docker all of these are in the data folder (`/data`), with the extractor configs as `socrates-arrays-config.json` and `ae-blog-config.json` and the reversals as `reversals.sqlite`.
+In Docker all of these are in the data folder (`/data`), with the extractor configs as `socrates-arrays-config.json` and `ae-blog-config.json` and the database as `socrates.sqlite`.
 
-**Backup:** the two archive folders, `settings.json`, both configs and `reversals.sqlite`. Past arrays and posts, the logins, the API key and the reversal history can't be downloaded again; the rest is rebuilt by the app.
+**Backup:** the two archive folders, `settings.json`, both configs and `socrates.sqlite` (with its `-wal` file, or copied while no download is running). Past arrays and posts, the logins, the API key and the array and reversal history can't be downloaded again; the rest is rebuilt by the app.
 
 Delete `.cache/` to force a full rescan of the blog. Delete `settings.json` to start the setup again.
 

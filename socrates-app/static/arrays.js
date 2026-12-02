@@ -1,13 +1,16 @@
 'use strict';
 
-const FRAMES = ['D', 'W', 'M'];
-const FRAME_NAME = { D: 'Daily', W: 'Weekly', M: 'Monthly' };
-const FRAME_RANK = { D: 0, W: 1, M: 2 };
+const FRAMES = ['D', 'W', 'M', 'Q', 'Y'];
+const FRAME_NAME = { D: 'Daily', W: 'Weekly', M: 'Monthly', Q: 'Quarterly', Y: 'Yearly' };
+const FRAME_RANK = { D: 0, W: 1, M: 2, Q: 3, Y: 4 };
+const PICTURE = { width: 960, height: 566 };  // the array picture; the HTML view has the same size
 
-/** Key of the period (day, ISO week or month) that a "YYYYMMDD" date falls in. */
+/** Key of the period (day, ISO week, month, quarter or year) that a "YYYYMMDD" date falls in. */
 function periodKey(date, frame) {
   if (frame === 'D') return date;
   if (frame === 'M') return date.slice(0, 6);
+  if (frame === 'Q') return date.slice(0, 4) + 'Q' + Math.floor((+date.slice(4, 6) - 1) / 3);
+  if (frame === 'Y') return date.slice(0, 4);
   const n = dayNum(date);
   const weekday = (new Date(n * 864e5).getUTCDay() + 6) % 7; // Monday = 0
   return 'W' + (n - weekday);
@@ -37,7 +40,9 @@ function arrayFor(list, date, periodFrame, exact = false) {
 
 const Arrays = {
   el: $('#page-arrays'),
-  data: null,        // { TICKER: { D: [asc dates], W: [...], M: [...] } }
+  data: null,        // { TICKER: { D: [asc dates], W: [...], ... } }: every array, from the database or a picture
+  stored: {},        // { TICKER: { D: [dates] ... } }: the arrays the database has data for (shown as HTML)
+  picturesFolder: false, // a timing arrays folder is set, so Save array can write pictures
   tickers: [],
   cols: [],          // [{ ticker, frame, date, anchor }]: anchor is the date the user chose
   colEls: [],
@@ -54,26 +59,11 @@ const Arrays = {
   chartMax: false,   // the chart is maximized: the array column is hidden and the chart uses the full width
 
   async show(force = false) {
-    if (!App.settings.arraysReachable) {
-      this.el.replaceChildren(notice('Arrays folder not set',
-        'Choose the root folder of your timing arrays on the Settings page.'));
-      this.data = null;
-      return;
-    }
     if (!this.data) this.el.replaceChildren(h('div', { class: 'empty' }, 'Loading arrays…'));
-    try {
-      const res = await api('/api/arrays' + (force ? '?refresh=1' : ''));
-      this.data = res.tickers;
-    } catch (e) {
-      this.data = null;
-      this.el.replaceChildren(e.status === 409
-        ? notice('Arrays folder not reachable', 'The saved arrays folder cannot be read. Check it on the Settings page.')
-        : notice('Could not load arrays', e.message, false));
-      return;
-    }
-    this.tickers = Object.keys(this.data).sort((a, b) => a.localeCompare(b));
+    if (!(await this.load(force))) return;
     if (!this.tickers.length) {
-      this.el.replaceChildren(notice('No arrays found', 'The arrays folder has no ticker folders with arrays.'));
+      this.el.replaceChildren(notice('No arrays yet',
+        'Subscribe to markets on the Settings page; their arrays appear here after the first download (Update source data).'));
       return;
     }
     if (!this.cols.length) {
@@ -86,6 +76,28 @@ const Arrays = {
     this.cols = this.cols.map((c) => this.normalize(c));
     if (this.focus >= this.cols.length) this.focus = 0;
     this.render();
+  },
+
+  /** Load the list of arrays. Returns false (and shows the error) when it could not be loaded. */
+  async load(force = false) {
+    try {
+      const res = await api('/api/arrays' + (force ? '?refresh=1' : ''));
+      this.data = res.tickers;
+      this.stored = res.stored || {};
+      this.picturesFolder = !!res.picturesFolder;
+    } catch (e) {
+      this.data = null;
+      this.el.replaceChildren(notice('Could not load arrays', e.message, false));
+      return false;
+    }
+    this.tickers = Object.keys(this.data).sort((a, b) => a.localeCompare(b));
+    return true;
+  },
+
+  /** Whether the database has the data of a column's array (then it is shown as HTML and can be saved). */
+  hasData(col) {
+    const t = this.stored[col.ticker];
+    return !!(col.date && t && t[col.frame] && t[col.frame].includes(col.date));
   },
 
   /** After a download: rescan, and move a column that was showing the latest array to the new latest. */
@@ -135,7 +147,7 @@ const Arrays = {
           class: 'btn small', title: 'Show keyboard shortcuts',
           onclick: () => { this.showHelp = !this.showHelp; store.set('arraysHelp', this.showHelp); this.render(); },
         }, this.showHelp ? 'Hide shortcuts' : 'Keyboard shortcuts'),
-        h('button', { class: 'btn small', title: 'Rescan the arrays folder for new files', onclick: () => this.show(true) }, '↻ Refresh'),
+        h('button', { class: 'btn small', title: 'Look for new arrays in the database and the pictures folder', onclick: () => this.show(true) }, '↻ Refresh'),
         Downloads.button('arrays', () => this.refreshAfterDownload()),
         Downloads.note('arrays')),
       ...(this.showHelp ? [this.helpPanel()] : []),
@@ -152,7 +164,7 @@ const Arrays = {
       row(['⇧', '←'], 'focus first array'),
       row(['⇧', '→'], 'focus second array'),
       row(['⌥', 'S'], 'find a ticker'),
-      row(['D', 'W', 'M'], 'daily, weekly, monthly'),
+      row(['D', 'W', 'M', 'Q', 'Y'], 'daily, weekly, monthly, quarterly, yearly'),
       row(['←', '→'], 'older / newer array'),
       row(['↑', '↓'], 'previous / next ticker'),
       row(['H'], 'mark the array\'s date on the chart'),
@@ -162,10 +174,16 @@ const Arrays = {
   createCol(ci) {
     const head = h('div', { class: 'col-head' });
     const img = h('img', { alt: '', title: 'Open full size in a new tab' });
+    // An array from the database: a page of the picture's size, scaled to the frame
+    const view = h('iframe', { class: 'array-view', title: 'Timing array', tabindex: '-1', scrolling: 'no' });
+    view.hidden = true;
     const msg = h('div', { class: 'frame-msg' });
     msg.hidden = true;
-    const frame = h('div', { class: 'frame' }, img, msg);
+    const frame = h('div', { class: 'frame' }, img, view, msg);
+    new ResizeObserver(() => { view.style.transform = `scale(${frame.clientWidth / PICTURE.width})`; }).observe(frame);
+    view.addEventListener('load', () => frame.classList.remove('loading'));
     const caption = h('div', { class: 'caption' });
+    const saveStatus = h('span', { class: 'save-status' });
     // mousedown only moves the focus highlight; it must not re-render, or the click would be lost.
     const root = h('div', { class: 'col', onmousedown: () => this.setFocus(ci) }, head, frame, caption);
     img.addEventListener('load', () => { frame.classList.remove('loading'); img.hidden = false; msg.hidden = true; });
@@ -177,7 +195,40 @@ const Arrays = {
       msg.textContent = 'The array image could not be loaded.';
     });
     img.addEventListener('click', () => { if (img.getAttribute('src')) window.open(img.src, '_blank', 'noopener'); });
-    return { root, head, frame, img, msg, caption };
+    return { root, head, frame, img, view, msg, caption, saveStatus };
+  },
+
+  /** Save array: the array's picture, drawn from its data, in the ticker's folder (replacing a file of the same name). */
+  async saveArray(ci) {
+    const col = this.cols[ci], els = this.colEls[ci];
+    if (!col || !els || !this.hasData(col)) return;
+    const key = `${col.ticker} ${col.frame} ${col.date}`;
+    els.saving = key;
+    this.updateCol(ci);
+    fill(els.saveStatus, 'Saving the picture…');
+    els.saveStatus.className = 'save-status';
+    try {
+      const r = await postJSON('/api/arrays/save', { ticker: col.ticker, frame: col.frame, date: col.date });
+      fill(els.saveStatus, '✓ Saved ', h('code', null, r.file.split('/').pop()));
+      els.saveStatus.className = 'save-status ok';
+    } catch (e) {
+      fill(els.saveStatus, '✕ ' + e.message);
+      els.saveStatus.className = 'save-status err';
+    } finally {
+      els.saving = null;
+      els.savedFor = key;
+      this.updateCol(ci);
+    }
+  },
+
+  saveButton(ci, col) {
+    const els = this.colEls[ci];
+    const data = this.hasData(col);
+    const title = !data ? 'Only arrays with data in the database can be saved (this one is a picture already)'
+      : !this.picturesFolder ? 'Set the timing arrays folder on the Settings page to save pictures'
+        : 'Save this array as a picture in the ticker\'s folder (replaces a file of the same name)';
+    return h('button', { class: 'btn small save-btn', title, disabled: !data || !this.picturesFolder || !!(els && els.saving),
+      onclick: () => this.saveArray(ci) }, els && els.saving ? 'Saving…' : 'Save array');
   },
 
   updateCol(ci) {
@@ -202,6 +253,7 @@ const Arrays = {
           title: `${FRAME_NAME[f]} (${f.toLowerCase()})`,
           onclick: () => this.setFrame(ci, f),
         }, FRAME_NAME[f]))),
+        this.saveButton(ci, col),
         h('div', { class: 'date-nav' },
           h('button', { class: 'btn small', title: 'Older array (←)', disabled: idx <= 0, onclick: () => this.step(ci, -1) }, icon('left', 14)),
           h('button', {
@@ -213,26 +265,46 @@ const Arrays = {
             ? h('button', { class: 'btn small', title: 'Jump to the latest array', onclick: () => this.setDate(ci, latest, true) }, 'Latest')
             : null)));
 
-    if (col.date) {
-      const src = `/api/arrays/image/${encodeURIComponent(col.ticker)}/${col.frame}/${col.date}`;
+    const key = `${col.ticker} ${col.frame} ${col.date}`;
+    if (els.savedFor && els.savedFor !== key) { els.savedFor = null; fill(els.saveStatus); }
+    const path = (c, d) => `${encodeURIComponent(c.ticker)}/${c.frame}/${d}`;
+    if (col.date && this.hasData(col)) {
+      // From the database, drawn like its picture
+      const src = `/api/arrays/view/${path(col, col.date)}`;
+      els.img.removeAttribute('src');
+      els.img.hidden = true;
+      els.msg.hidden = true;
+      els.view.hidden = false;
+      if (els.view.getAttribute('src') !== src) {
+        els.frame.classList.add('loading');
+        els.view.src = src;
+      }
+    } else if (col.date) {
+      // A saved picture
+      const src = `/api/arrays/image/${path(col, col.date)}`;
+      els.view.removeAttribute('src');
+      els.view.hidden = true;
       if (els.img.getAttribute('src') !== src) {
         els.frame.classList.add('loading');
         els.img.src = src;
       }
-      els.caption.replaceChildren(
-        h('code', null, `${col.date} ${col.frame} ${col.ticker}`),
-        h('span', null, `${idx + 1} of ${list.length} ${FRAME_NAME[col.frame].toLowerCase()} arrays`));
       for (const n of [idx - 1, idx + 1]) {
-        if (n >= 0 && n < list.length) new Image().src = `/api/arrays/image/${encodeURIComponent(col.ticker)}/${col.frame}/${list[n]}`;
+        if (n >= 0 && n < list.length && !this.hasData({ ...col, date: list[n] })) new Image().src = `/api/arrays/image/${path(col, list[n])}`;
       }
     } else {
       els.img.removeAttribute('src');
       els.img.hidden = true;
+      els.view.removeAttribute('src');
+      els.view.hidden = true;
       els.frame.classList.remove('loading');
       els.msg.hidden = false;
-      els.msg.textContent = `No ${FRAME_NAME[col.frame].toLowerCase()} arrays for ${col.ticker}.`;
-      els.caption.replaceChildren();
+      els.msg.textContent = `No ${FRAME_NAME[col.frame].toLowerCase()} arrays for ${col.ticker}.` +
+        (col.frame === 'Q' || col.frame === 'Y' ? ' The Socrates Platform may not have enough history for this market.' : '');
     }
+    els.caption.replaceChildren(
+      col.date ? h('code', null, `${col.date} ${col.frame} ${col.ticker}`) : '',
+      els.saveStatus,
+      col.date ? h('span', null, `${idx + 1} of ${list.length} ${FRAME_NAME[col.frame].toLowerCase()} arrays`) : '');
   },
 
   changed() {
@@ -312,9 +384,10 @@ const Arrays = {
     this.chartShown = null;
   },
 
-  /** Settings > Charts: { shown, weekly, monthly, weeklyCount, monthlyCount }. */
+  /** Settings > Charts: { shown, weekly, monthly, quarterly, yearly, and their counts }. */
   revSettings() {
-    return { shown: true, weekly: true, monthly: true, weeklyCount: 3, monthlyCount: 3,
+    return { shown: true, weekly: true, monthly: true, quarterly: true, yearly: true,
+             weeklyCount: 3, monthlyCount: 3, quarterlyCount: 1, yearlyCount: 1,
              ...((App.settings && App.settings.chartReversals) || {}) };
   },
 
@@ -325,13 +398,11 @@ const Arrays = {
     const res = this.chartShown && this.chartData.get(this.chartShown);
     const st = this.revSettings();
     if (this.revShown === null) this.revShown = st.shown;
-    const counts = { W: st.weekly ? st.weeklyCount : 0, M: st.monthly ? st.monthlyCount : 0 };
+    const counts = { W: st.weekly ? st.weeklyCount : 0, M: st.monthly ? st.monthlyCount : 0,
+                     Q: st.quarterly ? st.quarterlyCount : 0, Y: st.yearly ? st.yearlyCount : 0 };
     const rays = this.revShown && res ? PriceChart.reversalRays(res.reversals, view.series.data(), counts) : [];
     view.rays.set(rays);
-    if (this.chartEls) {
-      const frames = this.revShown ? Object.keys(counts).filter((tf) => counts[tf]) : [];
-      this.chartEls.legend.replaceChildren(PriceChart.legend(frames) || '');
-    }
+    if (this.chartEls) this.chartEls.legend.replaceChildren(PriceChart.legend(rays) || '');
   },
 
   /** Draw or clear the dashed line at the candle of the first column's array date (H). */
@@ -585,7 +656,7 @@ const Arrays = {
           this.save();
           return;
         }
-        const f = { d: 'D', w: 'W', m: 'M' }[e.key.toLowerCase()];
+        const f = { d: 'D', w: 'W', m: 'M', q: 'Q', y: 'Y' }[e.key.toLowerCase()];
         if (f && this.dates(this.cols[ci], f).length) {
           e.preventDefault();
           this.setFrame(ci, f);

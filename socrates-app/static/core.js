@@ -357,8 +357,8 @@ const Downloads = {
   title(kind) {
     if (kind === 'blog') return 'Check the public blog (pages 1-2) and the private blog (page 1) for new posts now';
     const frames = this.status ? (this.status.todayFrames.length ? this.status.todayFrames : ['D']) : null;
-    const names = { D: 'daily', W: 'weekly', M: 'monthly' };
-    return 'Download today\'s timing arrays and reversals now, the same as the scheduled run' +
+    const names = { D: 'daily', W: 'weekly', M: 'monthly', Q: 'quarterly', Y: 'yearly' };
+    return 'Update the timing arrays and reversals from the Socrates Platform now, the same as the scheduled run' +
       (frames ? ` (${frames.map((f) => names[f]).join(' + ')})` : '');
   },
 
@@ -368,7 +368,8 @@ const Downloads = {
     const els = only ? [only] : onlyNote ? [] : document.querySelectorAll(`[data-dl="${kind}"]`);
     for (const el of els) {
       fill(el, h('button', { class: 'btn small', disabled: st.busy, title: this.title(kind), onclick: () => this.start(kind) },
-        st.busy ? '⏳ Downloading…' : '⬇ Download now'));
+        st.busy ? (kind === 'arrays' ? '⏳ Updating…' : '⏳ Downloading…')
+          : (kind === 'arrays' ? '⬇ Update source data' : '⬇ Download now')));
     }
     const notes = onlyNote ? [onlyNote] : only ? [] : document.querySelectorAll(`[data-dl-note="${kind}"]`);
     for (const el of notes) {
@@ -415,7 +416,8 @@ const Downloads = {
     return `${MONTH_SHORT[+t.slice(5, 7) - 1]} ${+t.slice(8, 10)} ${t.slice(11, 16)}`;
   },
 
-  /** The note for a page's jobs: the newest finished run of each, worst result first. */
+  /** The note for a page's jobs: the newest finished run of each, worst result first. Only shown
+   *  when that result is a problem (outdated or failed). */
   result(kind) {
     const jobs = this.JOBS[kind].map((j) => this.status.jobs[j]);
     const runs = jobs.map((j) => j.lastRun).filter((r) => r && r.status !== 'running');
@@ -469,8 +471,11 @@ const Downloads = {
       } else {
         const r = this.result(kind);
         const finished = st.busy || (st.seen !== null && r && r.seen !== st.seen);
-        // key: the runs and their results; a new run, or a run that changes result, shows again
-        if (r) Object.assign(st, { cls: r.cls, msg: r.msg, link: r.link, seen: r.seen, key: r.seen });
+        // key: the runs and their results; a new run, or a run that changes result, shows again.
+        // Only problems are shown: when the newest runs all succeeded (e.g. a retry fixed an error),
+        // the note goes away.
+        if (r) Object.assign(st, r.cls === 'ok' ? { cls: '', msg: '', link: null, seen: r.seen, key: null }
+          : { cls: r.cls, msg: r.msg, link: r.link, seen: r.seen, key: r.seen });
         st.busy = false;
         // A run ended (also one that ran while the page was open but not watched): reload the
         // page's arrays or posts. Not on the first check after opening the page.
