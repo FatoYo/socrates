@@ -2,17 +2,18 @@
 
 **Created by** FatoYo November 2025
 
-A Python script that automatically extracts Daily, Weekly, and Monthly timing arrays from the Socrates Platform and saves them as cropped screenshots. It can also save the reversals of the same timeframes in a SQLite database.
+A Python script that collects the timing arrays and reversals from the Socrates Platform into the Socrates database (`socrates.sqlite`). It logs in once with a headless browser and reads everything else over plain HTTP, so it is fast and sends few requests.
 
 ## What it does
 
-This tool logs into the Socrates Platform, navigates to specified ticker dashboards, and captures timing arrays and reversals for technical analysis. It automatically:
+After logging in, for each ticker it:
 
-- Logs into your Socrates Platform account
-- Extracts timing arrays for specified tickers
-- Saves properly formatted and cropped screenshots
-- Optionally saves the active and elected reversals in `reversals.sqlite`, one table per ticker
-- Supports Daily (D), Weekly (W), and Monthly (M) timeframes
+- stores the timing array of each chosen timeframe as data (the bar values, not a picture), with the raw response kept for audit
+- stores the reversals of each chosen timeframe: active and elected for daily, weekly and monthly, active only for quarterly and yearly (the site lists no elected ones for them)
+- supports Daily (D), Weekly (W), Monthly (M), Quarterly (Q) and Yearly (Y); some markets have no quarterly or yearly array, but their reversals are still stored
+- optionally, with `--screenshots`, draws each array from its data into the same cropped PNG the site's popup produced
+
+Everything goes into one `socrates.sqlite` next to `config.json`, created on the first run. The market catalogue and the Twelve Data symbol mapping are built into it from the shared `socrates-db` migrations.
 
 ## Installation
 
@@ -102,76 +103,81 @@ Also show progress (login steps, each array processed and saved):
 - `-d, --daily`: Daily timeframe
 - `-w, --weekly`: Weekly timeframe
 - `-m, --monthly`: Monthly timeframe
-- `--reversals`: Also save the reversals of the chosen timeframes (see Reversals below)
-- `--reversals-only`: Save only the reversals of the chosen timeframes, without the arrays
+- `-q, --quarterly`: Quarterly timeframe
+- `-y, --yearly`: Yearly timeframe
+- `--reversals`: Also store the reversals of the chosen timeframes
+- `--reversals-only`: Store only the reversals, without the arrays
+- `--screenshots`: Also save each array as a cropped PNG in the ticker's archive folder
 - `--ticker TICKER`: Comma-separated list of tickers (e.g., TQQQ,UCO)
-- `--interactive`: Open a visible browser window while extracting
 - `--log-level LEVEL`: Lowest level of log messages to show: `debug`, `info` (default), `warning` or `error`
 - `--config PATH`: Config file to use (default: `config.json` next to the script)
 
-The browser runs in headless mode (no GUI) by default. Use `--interactive` to watch it work.
 The timeframe flags can be combined (`-dwm`). If none is given, Daily is used.
 If no ticker is specified, all tickers in config.json are processed.
+`--screenshots` needs an `archivePath` per ticker in `config.json`; without it, no folders are needed.
 
 ## Logging
 
 Every output line has a date, time and level:
 
 ```
-[2026-11-11 08:48:19] INFO    Starting extraction for 23 ticker(s), arrays: D
+[2026-11-11 08:48:19] INFO    Starting extraction for 23 ticker(s), arrays: D, with reversals
 [2026-11-11 08:48:21] DEBUG   Logging in to Socrates Platform...
 [2026-11-11 08:48:31] DEBUG   Login successful
-[2026-11-11 08:48:34] DEBUG   Processing TQQQ - D array...
-[2026-11-11 08:48:39] DEBUG   Saved: 20261111 D TQQQ.png
-[2026-11-11 08:50:20] WARNING Outdated: SLV D, no new analysis since 2026-11-10 04:38 UTC; kept 20261110 D SLV.png
-[2026-11-11 08:50:31] ERROR   Failed: UCO - D array: the array request failed (HTTP 500)
-[2026-11-11 08:51:40] ERROR   Extraction finished with errors: 21 of 23 file(s) created, failed: UCO D, outdated: SLV D
+[2026-11-11 08:48:36] DEBUG   Array: TQQQ D 2026-11-11
+[2026-11-11 08:48:36] DEBUG   Reversals: TQQQ D, 10 active and 10 elected on the site, 20 new, 0 newly elected
+[2026-11-11 08:49:50] WARNING Outdated: SLV D, no new analysis since 2026-11-10 04:38 UTC
+[2026-11-11 08:50:31] ERROR   Failed: UCO - D array: the Socrates Platform returned HTTP 500
+[2026-11-11 08:51:40] ERROR   Extraction finished with errors: 21 array(s) stored, 22 reversal table(s) stored, failed: UCO D, outdated: SLV D
 ```
 
-With `--reversals`, each array is followed by `Processing TQQQ - D reversals...` and `Reversals saved: TQQQ D, …` (or `Failed: TQQQ - D reversals: …`), and the last line also counts the reversal tables, e.g. `Extraction complete! 23 file(s) created, 23 reversal table(s) saved`.
+`Array:` is logged once the array's data is stored (or `(already stored)` when the analysis is unchanged since a previous run). `Reversals:` reports the counts. With `--screenshots`, a `Saved: 20261111 D TQQQ.png` line follows each array.
 
 | Level | Used for |
 |-------|----------|
-| `INFO` | Start of the run and `Extraction complete! N file(s) created` |
-| `DEBUG` | Progress: login steps, each array and set of reversals processed and saved |
+| `INFO` | Start of the run, `Extraction complete! …`, and a market that has no quarterly or yearly array |
+| `DEBUG` | Progress: login, each array stored and each reversal table stored |
 | `WARNING` | An array is outdated (see below), tickers given with `--ticker` that are not in `config.json` (they are skipped), or the run was stopped with Ctrl+C |
-| `ERROR` | An array, a set of reversals, the login or the browser failed. The message gives a short reason instead of a Python stack trace, and the final summary lists the arrays that failed |
+| `ERROR` | An array, a set of reversals, the login or the browser failed. The message gives a short reason instead of a stack trace, and the final summary lists what failed |
 
 By default (`--log-level info`) the `INFO`, `WARNING` and `ERROR` lines are shown, so errors always appear. Add `--log-level debug` to also see the `DEBUG` progress lines. The example above is a run with `--log-level debug`.
 
 ## Error Handling and Exit Status
 
-- If one array fails (for example the page does not load in time), the error is logged and the script continues with the next array. The final line lists the failed arrays so you can run just those again, e.g. `./socrates-arrays.sh -d --ticker UCO`.
-- If the login fails, Chrome cannot start, or the browser crashes, the script stops with an error message and closes the browser.
-- A page that never finishes loading is abandoned after 60 seconds. Failed arrays are not retried by the script itself; the Socrates web app retries them.
+- If one timeframe fails, the error is logged and the run continues. The final line lists what failed so you can run just those again, e.g. `./socrates-arrays.sh -d --ticker UCO`.
+- If the login fails, Chrome cannot start, or the browser crashes, the run stops with an error message and closes the browser.
+- A market with no quarterly or yearly array is logged at `INFO`, not counted as a failure; its reversals for that timeframe are still stored.
 
 | Status | Meaning |
 |--------|---------|
-| `0` | Every requested array (and set of reversals) was saved, and the arrays are current |
-| `1` | At least one array or set of reversals failed, or the run stopped because of a login, browser or config error |
-| `2` | Nothing failed, but the site still showed outdated arrays for some tickers |
+| `0` | Everything requested was stored and the arrays are current |
+| `1` | At least one timeframe failed, or the run stopped because of a login, browser or config error |
+| `2` | Nothing failed, but the site still showed the previous period's array for some tickers |
 | `130` | Stopped with Ctrl+C |
 
-## Outdated Arrays
+## Outdated arrays
 
-Sometimes the Socrates Platform hasn't updated yet and still shows the previous period's array. Such an array is logged as outdated, its reversals are skipped, the run continues, and the script exits with status `2`. The Socrates web app then downloads them again with its retry settings.
+Sometimes the Socrates Platform hasn't updated yet and still shows the previous period's array. Its data is still stored (it is a real analysis), it is logged as outdated with the analysis's creation time, its reversals are skipped, and the run exits with status `2`. An array whose analysis is unchanged since a previous run is not fetched again.
 
-The Outdated line shows when the analysis on the site was created, read from its analysis ID.
+## How it reads the site
 
-## Requests to the site
+The browser (headless) is used only to log in. Its session cookies are then used for plain HTTP requests: one request per ticker page (for the market, the analysis IDs and the request token) and one small data request per array and per reversal table. Daily, weekly and monthly reversals come from the table the R key shows; quarterly and yearly ones from the chart's reversal lines, which carry the same position, Major and Extended flags but no order number. The site answers more than about one ticker page every 5 seconds with HTTP 429, so page requests are paced; after a 429 the request waits and tries again. The data requests in between are not paced.
 
-The script opens one ticker page in the browser and draws every ticker's arrays and reads its reversals on it. For the other tickers it only fetches the page's HTML, for the market and analysis IDs, instead of loading the full page with its scripts and images, so a run sends far fewer requests. The site answers more than about one ticker page every 5 seconds with HTTP 429, so the script keeps to that pace, waits and tries again if it still gets a 429, and does the arrays and reversals in the meantime.
+With `--screenshots`, one ticker page is opened in the browser and every array is drawn on it from its data, using the site's own styles, so the PNG is identical to the one the site's popup produced.
 
-The saved images show the array's year on the right of the title bar.
+## The database
 
-## Reversals
+Everything is stored in `socrates.sqlite` next to `config.json`, shared with the Socrates web app. Its schema and the market catalogue come from the migrations in the `socrates-db` folder, applied on the first open.
 
-With `--reversals`, the script also reads the reversals table (the one the R key shows on the site) for each chosen timeframe and saves it in `reversals.sqlite` next to `config.json`, which is created on the first run. The database has one table per ticker and one row per reversal, with its timeframe, direction, price, the numbers shown next to it (position and order), the Major, Double and Extended flags, and whether it is active or elected (and in which day, week or month). New reversals are added, and a reversal that gets elected is updated, so elected reversals are kept after they leave the site's list. Each row also records the analysis it was first seen in (`source`) and the one it was first seen elected in (`elected_source`); rows saved before these columns existed leave them empty.
+- `arrays` and `array_cells`: one row per array (keyed by its analysis ID) and one row per value (12 columns x 9 indicators), with the full date of each column.
+- `reversals`: one row per reversal, with its market, timeframe, direction, price, the position and order numbers, the Major, Double and Extended flags, and whether it is active or elected (and in which day, week or month). New reversals are added and an elected one is updated, so elected reversals are kept after they leave the site's list. Each row records the analysis it was first seen in (`source`), first seen elected in (`elected_source`) and last seen in (`last_source`).
+- `analyses`: every analysis seen, with its creation time decoded from the ID.
+- `markets` and `market_symbols`: the Socrates market catalogue and the Twelve Data symbol for each market.
 
 ## Requirements
 
 - Python 3.11+
-- Chrome browser (for Selenium WebDriver)
+- Chrome browser (for the login)
 - Valid Socrates Platform account
 
 ## Troubleshooting

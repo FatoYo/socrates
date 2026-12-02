@@ -2,6 +2,10 @@
 config.json
 # Reversals saved by the arrays extractor with --reversals
 reversals.sqlite
+# The Socrates database written by the arrays extractor (and its WAL files)
+socrates.sqlite
+socrates.sqlite-wal
+socrates.sqlite-shm
 # Daily candles cached by the app for the chart
 prices.sqlite
 

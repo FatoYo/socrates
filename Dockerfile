@@ -23,6 +23,8 @@ RUN python -m venv /opt/venv \
 COPY socrates-app /app/socrates-app
 COPY ae-blog /app/ae-blog
 COPY socrates-arrays-extractor /app/socrates-arrays-extractor
+# Shared database component (schema, migrations, market catalogue), imported by the extractor
+COPY socrates-db /app/socrates-db
 
 # The extractors' wrapper scripts use the venv next to them: point both at the shared one.
 # /data is writable for any user ID because the container runs as PUID:PGID, which isn't
