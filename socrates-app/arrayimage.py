@@ -13,6 +13,9 @@ from pathlib import Path
 import data  # noqa: F401  (puts socrates-common on the path)
 import arrayrender
 
+# Disable Selenium Manager's anonymous usage stats (sent to plausible.io)
+os.environ.setdefault("SE_AVOID_STATS", "true")
+
 WINDOW = (arrayrender.CANVAS[0], 1000)   # taller than the picture's bottom edge (119 + 566 px)
 _lock = threading.Lock()                  # one browser at a time
 

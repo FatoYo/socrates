@@ -292,7 +292,6 @@ pip3 install -r requirements.txt
 - Check credentials in config.json
 - The login process uses Selenium with Chrome in headless mode by default, so no browser window appears
 - Add `--interactive` to show the browser window and watch the login steps when debugging
-- `ae-blog.sh` sets `SE_AVOID_STATS=true` so Selenium Manager does not send usage statistics. Set it yourself if you run `ae-blog.py` directly
 
 ## Dependencies
 

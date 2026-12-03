@@ -13,6 +13,9 @@ from bs4 import BeautifulSoup
 from bs4.element import NavigableString, PreformattedString
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+# Disable Selenium Manager's anonymous usage stats (sent to plausible.io)
+os.environ.setdefault("SE_AVOID_STATS", "true")
+
 BASE_URL = "https://www.armstrongeconomics.com/blog/"
 PRIVATE_BLOG_BASE = "https://standard.socratesplatform.com/Blog/Articles"
 PRIVATE_PREFIX = "(PB)"

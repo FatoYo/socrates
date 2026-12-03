@@ -4,6 +4,7 @@ const FRAMES = ['D', 'W', 'M', 'Q', 'Y'];
 const FRAME_NAME = { D: 'Daily', W: 'Weekly', M: 'Monthly', Q: 'Quarterly', Y: 'Yearly' };
 const FRAME_RANK = { D: 0, W: 1, M: 2, Q: 3, Y: 4 };
 const PICTURE = { width: 960, height: 566 };  // the array picture; the HTML view has the same size
+const DIM_AFTER = 200;  // ms an array may take to load before the frame is dimmed
 
 /** Key of the period (day, ISO week, month, quarter or year) that a "YYYYMMDD" date falls in. */
 function periodKey(date, frame) {
@@ -174,28 +175,70 @@ const Arrays = {
   createCol(ci) {
     const head = h('div', { class: 'col-head' });
     const img = h('img', { alt: '', title: 'Open full size in a new tab' });
-    // An array from the database: a page of the picture's size, scaled to the frame
-    const view = h('iframe', { class: 'array-view', title: 'Timing array', tabindex: '-1', scrolling: 'no' });
-    view.hidden = true;
+    // An array from the database: a page of the picture's size, scaled to the frame. Two frames:
+    // the next array loads in the hidden one while the current one stays on screen, then they swap,
+    // so stepping through arrays never shows an empty frame.
+    const views = [0, 1].map(() => h('iframe', { class: 'array-view back', title: 'Timing array', tabindex: '-1', scrolling: 'no' }));
     const msg = h('div', { class: 'frame-msg' });
     msg.hidden = true;
-    const frame = h('div', { class: 'frame' }, img, view, msg);
-    new ResizeObserver(() => { view.style.transform = `scale(${frame.clientWidth / PICTURE.width})`; }).observe(frame);
-    view.addEventListener('load', () => frame.classList.remove('loading'));
+    const frame = h('div', { class: 'frame' }, img, ...views, msg);
+    new ResizeObserver(() => {
+      for (const v of views) v.style.transform = `scale(${frame.clientWidth / PICTURE.width})`;
+    }).observe(frame);
     const caption = h('div', { class: 'caption' });
     const saveStatus = h('span', { class: 'save-status' });
     // mousedown only moves the focus highlight; it must not re-render, or the click would be lost.
     const root = h('div', { class: 'col', onmousedown: () => this.setFocus(ci) }, head, frame, caption);
-    img.addEventListener('load', () => { frame.classList.remove('loading'); img.hidden = false; msg.hidden = true; });
+    const els = { root, head, frame, img, views, front: null, want: null, msg, caption, saveStatus, dimTimer: null };
+    for (const v of views) {
+      v.addEventListener('load', () => {
+        v.dataset.loaded = v.getAttribute('src') || '';
+        // Only the latest requested array is shown; an older one that finishes late is ignored.
+        if (!els.want || v.getAttribute('src') !== els.want) return;
+        this.showView(els, v);
+        this.loaded(els);
+      });
+    }
+    img.addEventListener('load', () => {
+      if (!img.getAttribute('src') || els.want) return;
+      this.loaded(els);
+      img.hidden = false;
+      msg.hidden = true;
+      this.hideViews(els);
+    });
     img.addEventListener('error', () => {
-      if (!img.getAttribute('src')) return;
-      frame.classList.remove('loading');
+      if (!img.getAttribute('src') || els.want) return;
+      this.loaded(els);
       img.hidden = true;
+      this.hideViews(els);
       msg.hidden = false;
       msg.textContent = 'The array image could not be loaded.';
     });
     img.addEventListener('click', () => { if (img.getAttribute('src')) window.open(img.src, '_blank', 'noopener'); });
-    return { root, head, frame, img, view, msg, caption, saveStatus };
+    return els;
+  },
+
+  /* The array that was on screen stays there while the next one loads. The frame is dimmed only
+     when loading takes longer than DIM_AFTER ms, so quick steps don't flash. */
+  loading(els) {
+    if (els.dimTimer) return;
+    els.dimTimer = setTimeout(() => els.frame.classList.add('loading'), DIM_AFTER);
+  },
+  loaded(els) {
+    clearTimeout(els.dimTimer);
+    els.dimTimer = null;
+    els.frame.classList.remove('loading');
+  },
+  showView(els, v) {
+    for (const o of els.views) o.classList.toggle('back', o !== v);
+    els.front = v;
+    els.img.removeAttribute('src');
+    els.img.hidden = true;
+    els.msg.hidden = true;
+  },
+  hideViews(els) {
+    for (const v of els.views) v.classList.add('back');
+    els.front = null;
   },
 
   /** Save array: the array's picture, drawn from its data, in the ticker's folder (replacing a file of the same name). */
@@ -271,32 +314,53 @@ const Arrays = {
     if (col.date && this.hasData(col)) {
       // From the database, drawn like its picture
       const src = `/api/arrays/view/${path(col, col.date)}`;
-      els.img.removeAttribute('src');
-      els.img.hidden = true;
-      els.msg.hidden = true;
-      els.view.hidden = false;
-      if (els.view.getAttribute('src') !== src) {
-        els.frame.classList.add('loading');
-        els.view.src = src;
+      els.want = src;
+      if (els.front && els.front.getAttribute('src') === src) {
+        // Already on screen (an array loading in the other frame is dropped)
+        this.showView(els, els.front);
+        this.loaded(els);
+      } else {
+        // Load it in the hidden frame; the load handler swaps it in. A frame still loading an
+        // older array is reused, so a quick run of steps only finishes the last one.
+        const others = els.views.filter((v) => v !== els.front);
+        const back = others.find((v) => v.dataset.loaded === src && v.getAttribute('src') === src) || others[0];
+        if (back.dataset.loaded === src && back.getAttribute('src') === src) {
+          // The hidden frame already has it (e.g. stepped back and forth quickly)
+          this.showView(els, back);
+          this.loaded(els);
+        } else {
+          if (back.getAttribute('src') !== src) {
+            back.dataset.loaded = '';
+            back.src = src;
+          }
+          this.loading(els);
+        }
       }
     } else if (col.date) {
-      // A saved picture
+      // A saved picture. An array from the database stays on screen until the picture has loaded.
       const src = `/api/arrays/image/${path(col, col.date)}`;
-      els.view.removeAttribute('src');
-      els.view.hidden = true;
+      els.want = null;
       if (els.img.getAttribute('src') !== src) {
-        els.frame.classList.add('loading');
+        this.loading(els);
         els.img.src = src;
+      } else if (els.img.complete) {
+        // Already loaded while an array from the database was requested: show it now
+        const ok = els.img.naturalWidth > 0;
+        this.loaded(els);
+        this.hideViews(els);
+        els.img.hidden = !ok;
+        els.msg.hidden = ok;
+        if (!ok) els.msg.textContent = 'The array image could not be loaded.';
       }
       for (const n of [idx - 1, idx + 1]) {
         if (n >= 0 && n < list.length && !this.hasData({ ...col, date: list[n] })) new Image().src = `/api/arrays/image/${path(col, list[n])}`;
       }
     } else {
+      els.want = null;
       els.img.removeAttribute('src');
       els.img.hidden = true;
-      els.view.removeAttribute('src');
-      els.view.hidden = true;
-      els.frame.classList.remove('loading');
+      this.hideViews(els);
+      this.loaded(els);
       els.msg.hidden = false;
       els.msg.textContent = `No ${FRAME_NAME[col.frame].toLowerCase()} arrays for ${col.ticker}.` +
         (col.frame === 'Q' || col.frame === 'Y' ? ' The Socrates Platform may not have enough history for this market.' : '');

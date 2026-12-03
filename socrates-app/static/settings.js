@@ -455,23 +455,36 @@ const Settings = {
     f.timezone = h('input', { type: 'text', list: 'tz-list', value: s.timezone, spellcheck: 'false', class: 'tz' });
     f.startTime = h('input', { type: 'time', value: s.startTime });
     const status = h('div', { class: 'status' });
-    const save = async () => {
-      const body = {};
-      for (const [k, el] of Object.entries(f)) body[k] = el.type === 'checkbox' ? el.checked : el.value;
-      button.disabled = true;
-      this.setStatus(status, 'busy', 'Saving…');
-      try {
-        const r = await postJSON('/api/schedule', body);
+    // Each field is saved on its own when it changes: a checkbox when clicked, the other fields when
+    // you leave them or press Enter. Saves run one after another, each on top of the last saved routines.
+    const send = (key, el) => {
+      this.schedSaving = (this.schedSaving || Promise.resolve()).then(async () => {
+        const value = el.type === 'checkbox' ? el.checked : el.value;
+        this.setStatus(status, 'busy', 'Saving…');
+        let r;
+        try {
+          r = await postJSON('/api/schedule', { ...this.sched, [key]: value });
+        } catch (e) {
+          // A checkbox goes back to its saved state; a typed value stays so it can be corrected.
+          if (el.type === 'checkbox') el.checked = !!this.sched[key];
+          else el.classList.add('invalid');
+          this.setStatus(status, 'err', '✕ ' + e.message + ' Not saved.');
+          return;
+        }
+        // Saved. Updating the page after this is not part of the save, so an error in it is not
+        // reported as a failed save.
         this.sched = r.schedule;
-        this.renderJobs(r.status);
-        this.setStatus(status, 'ok', '✓ Saved. The next runs below use the new settings.');
-      } catch (e) {
-        this.setStatus(status, 'err', '✕ ' + e.message);
-      } finally {
-        button.disabled = false;
-      }
+        el.classList.remove('invalid');
+        if (el.type !== 'checkbox' && document.activeElement !== el) el.value = r.schedule[key];
+        this.setStatus(status, 'ok', '✓ Saved. The next runs below use the new settings.' +
+          (this.scheduleEl.querySelector('input.invalid') ? ' The field marked red is still not saved.' : ''));
+        try {
+          this.renderJobs(r.status);
+        } catch (e) {
+          console.error('Jobs table not updated after saving the routines', e);
+        }
+      }).catch((e) => console.error('Routines save failed', e)); // the next saves still run
     };
-    const button = h('button', { class: 'btn primary', onclick: save }, 'Save routines');
     const row = (label, ...content) => [h('label', null, label), h('div', { class: 'inline' }, ...content)];
     fill(this.scheduleEl, 
       h('h2', null, 'Automatic downloads'),
@@ -495,8 +508,12 @@ const Settings = {
         row('Check every', num('privateEveryHours', { min: 1, max: 168, step: 1 }), 'hours'),
         h('div', { class: 'form-sub' }, 'Logs'),
         row('Keep logs for', num('logRetentionDays', { min: 1, max: 3650, step: 1 }), 'days')),
-      h('div', { class: 'card-actions' }, button),
       status);
+    // After the form is built: num() and check() above create their fields while it is
+    for (const [key, el] of Object.entries(f)) {
+      el.addEventListener('change', () => send(key, el));
+      if (el.type !== 'checkbox') el.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.blur(); });
+    }
   },
 
   async refreshJobs() {
@@ -547,17 +564,21 @@ const Settings = {
       input.addEventListener('input', () => { this.runPages[job] = input.value; });
       input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !busy) this.runNow(job, null, input.value); });
       return h('div', { class: 'run-now' },
-        h('label', { class: 'frame-check' }, 'Pages', input),
+        h('div', { class: 'run-opts' }, h('label', { class: 'frame-check' }, 'Pages', input)),
         h('button', { class: 'btn small', disabled: busy, onclick: () => this.runNow(job, null, input.value) }, 'Run now'));
     }
     if (!this.runFrames) this.runFrames = new Set(['D']);
+    const check = (f) => {
+      const box = h('input', { type: 'checkbox', title: FRAME_LABEL[f] });
+      box.checked = this.runFrames.has(f);
+      box.addEventListener('change', () => { box.checked ? this.runFrames.add(f) : this.runFrames.delete(f); });
+      return h('label', { class: 'frame-check', title: FRAME_LABEL[f] }, box, f);
+    };
+    // D W M on the first line, Q Y on the second, so Run now lines up with the other rows
     return h('div', { class: 'run-now' },
-      ['D', 'W', 'M', 'Q', 'Y'].map((f) => {
-        const box = h('input', { type: 'checkbox', title: FRAME_LABEL[f] });
-        box.checked = this.runFrames.has(f);
-        box.addEventListener('change', () => { box.checked ? this.runFrames.add(f) : this.runFrames.delete(f); });
-        return h('label', { class: 'frame-check', title: FRAME_LABEL[f] }, box, f);
-      }),
+      h('div', { class: 'run-opts frames' },
+        h('div', null, ['D', 'W', 'M'].map(check)),
+        h('div', null, ['Q', 'Y'].map(check))),
       h('button', { class: 'btn small', disabled: busy, onclick: () => this.runNow(job, [...this.runFrames]) }, 'Run now'));
   },
 
