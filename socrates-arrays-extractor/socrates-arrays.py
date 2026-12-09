@@ -168,8 +168,10 @@ def login(driver, config):
         submit_button = driver.find_element(By.XPATH, "//button[text()='Submit']")
         submit_button.click()
         submitted = True
+        # After a successful login the site may send the browser on to its new (beta) platform, so
+        # the login is confirmed by the site's login cookie, not by a page.
         WebDriverWait(driver, 10).until(
-            EC.presence_of_element_located((By.LINK_TEXT, "Private Blog")))
+            lambda d: any(c['name'] == LOGIN_COOKIE for c in site_cookies(d, config)))
     except TimeoutException:
         if submitted:
             raise ExtractionError("Login failed: it was not confirmed in time - check the username and "
@@ -182,6 +184,13 @@ def login(driver, config):
         raise ExtractionError(f"Login failed: {describe_error(e)}") from None
     log.debug("Login successful")
 
+LOGIN_COOKIE = 'Socrates-Login'  # set by the Socrates Platform once the login succeeded
+
+def site_cookies(driver, config):
+    """The browser's cookies for the Socrates Platform (config's login URL), whichever site the
+    browser is on now"""
+    return driver.execute_cdp_cmd('Network.getCookies', {'urls': [config['credentials']['url']]})['cookies']
+
 def quit_driver(driver):
     """Close the browser, ignoring errors from a browser that already crashed"""
     try:
@@ -189,10 +198,10 @@ def quit_driver(driver):
     except Exception:
         pass
 
-def session_from_driver(driver):
+def session_from_driver(driver, config):
     """A requests session carrying the browser's login cookies and user agent"""
     session = requests.Session()
-    for cookie in driver.get_cookies():
+    for cookie in site_cookies(driver, config):
         session.cookies.set(cookie['name'], cookie['value'],
                             domain=cookie.get('domain'), path=cookie.get('path', '/'))
     session.headers['User-Agent'] = driver.execute_script("return navigator.userAgent")
@@ -672,7 +681,7 @@ def extract(args):
         except WebDriverException as e:
             raise ExtractionError(f"Could not start Chrome: {describe_error(e)}") from None
         login(driver, config)
-        session = session_from_driver(driver)
+        session = session_from_driver(driver, config)
         if args.screenshots:
             host_ticker = open_host_page(driver, pacer, session, site, tickers)
         else:

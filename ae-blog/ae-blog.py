@@ -191,15 +191,19 @@ def login_socrates(driver, config):
     submit_button = driver.find_element(By.XPATH, "//button[text()='Submit']")
     submit_button.click()
     
-    # Wait for login to complete
+    # Wait for login to complete. After a successful login the site may send the browser on to its
+    # new (beta) platform, so the login is confirmed by the site's login cookie, not by a page.
+    def site_cookies(d):
+        # The Socrates Platform's cookies, whichever site the browser is on now
+        return d.execute_cdp_cmd('Network.getCookies', {'urls': [config['credentials']['url']]})['cookies']
     WebDriverWait(driver, 10).until(
-        EC.presence_of_element_located((By.LINK_TEXT, "Private Blog"))
+        lambda d: any(c['name'] == 'Socrates-Login' for c in site_cookies(d))
     )
     log.debug("Login successful")
     
     # Transfer cookies to requests session
     session = requests.Session()
-    for cookie in driver.get_cookies():
+    for cookie in site_cookies(driver):
         session.cookies.set(cookie['name'], cookie['value'], domain=cookie.get('domain', ''))
     
     return session
